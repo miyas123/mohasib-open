@@ -16,7 +16,17 @@ Version 1.0.0, run on Linux on 23 December 2026 against the code in this reposit
 
 Close Mohasib before `npm test`: one test needs UDP port 47322.
 
-**Not tested yet for this version:** the built Windows installer and the built Android app. `.github/workflows/release.yml` builds them and drives them with `tests/device.mjs`.
+GitHub repeated all of these on its own machines, then built the apps and drove the built files with `tests/device.mjs`. [Public log of the run](https://github.com/miyas123/mohasib-open/actions/runs/51414567471).
+
+| Built app | What was done with it | Result |
+|---|---|---|
+| Windows installer | Installed and opened, shop set up, item and sale, PDF invoice, daily copy, closed and reopened with the data kept | Passed |
+| Android 11 (32-bit libraries) and the newest Android (64-bit), on emulators | Setup and sale, on-screen keyboard, back button, barcode by camera and by reader, A4 and 80 mm print, PDF sharing, the phone as manager (screen off too) and as employee, sales waiting while the manager is off | Passed on both |
+| Saving a backup to a file and restoring it on Android | On the newest Android only | Passed |
+
+The published Android app is the same tested file, signed afterwards with the release key.
+
+**Not tested:** a real phone, a real printer, a real barcode reader, and restoring from a file on Android 11. The Windows installer is not signed, so Windows shows a warning before it opens.
 
 What the two-device test covers, each device being a separate process with its own database:
 
@@ -46,7 +56,17 @@ What the two-device test covers, each device being a separate process with its o
 
 أغلق برنامج محاسب قبل `npm test`، فأحد الاختبارات يحتاج منفذ UDP رقم 47322.
 
-**لم يُختبر بعد في هذا الإصدار:** مثبّت ويندوز المبني وتطبيق أندرويد المبني. يبنيهما `.github/workflows/release.yml` ويشغّلهما بـ `tests/device.mjs`.
+أعاد GitHub هذه الاختبارات كلها على أجهزته، ثم بنى النسختين وشغّل المبني نفسه بـ `tests/device.mjs`. [سجل التشغيل العلني](https://github.com/miyas123/mohasib-open/actions/runs/51414567471).
+
+| البرنامج المبني | ما جُرّب عليه | النتيجة |
+|---|---|---|
+| مثبّت ويندوز | تثبيت وفتح، وإعداد محل، وصنف وبيع، وفاتورة PDF، والنسخة اليومية، وإغلاق وفتح والبيانات باقية | نجح |
+| أندرويد 11 (مكتبات 32) وأحدث أندرويد (64)، على محاكيين | الإعداد والبيع، ولوحة المفاتيح، وزر الرجوع، والباركود بالكاميرا وبالقارئ، والطباعة A4 و80 مم، ومشاركة PDF، والهاتف مديراً (والشاشة مطفأة أيضاً) وموظفاً، والبيع المنتظر والمدير مغلق | نجح على الاثنين |
+| حفظ نسخة في ملف واستعادتها على أندرويد | على أحدث أندرويد فقط | نجح |
+
+تطبيق أندرويد المنشور هو الملف المختبَر نفسه، ووُقّع بعد الاختبار بمفتاح الإصدار.
+
+**لم يُجرَّب:** هاتف حقيقي، وطابعة حقيقية، وقارئ باركود حقيقي، والاستعادة من ملف على أندرويد 11. مثبّت ويندوز غير موقّع، فيُظهر ويندوز تحذيراً قبل فتحه.
 
 ما يغطيه اختبار الجهازين، وكل جهاز برنامج مستقل بقاعدة بياناته:
 

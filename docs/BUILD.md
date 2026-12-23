@@ -29,7 +29,7 @@ npx tauri android build --apk --target aarch64 armv7
 Create an Android key once and keep a copy. If you lose it, users cannot install updates over the app they have:
 
 ```bash
-keytool -genkeypair -keystore android.p12 -storetype PKCS12 -alias app -keyalg RSA -keysize 4096 -validity 10000
+keytool -genkeypair -keystore android.p12 -storetype PKCS12 -alias mohasib -keyalg RSA -keysize 4096 -validity 10000
 base64 -w0 android.p12
 ```
 
