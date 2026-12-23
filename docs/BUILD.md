@@ -33,7 +33,7 @@ keytool -genkeypair -keystore android.p12 -storetype PKCS12 -alias mohasib -keya
 base64 -w0 android.p12
 ```
 
-**Release:** push a tag such as `v1.0.1`. A release needs the Android key, because Android does not install unsigned apps.
+**Release:** push a tag such as `v1.0.1`. Without the Android key the files are built but no release is published, because Android does not install unsigned apps.
 
 **Your own copy:** change `identifier` and `productName` in `app/tauri.conf.json`, and the package name `app.mohasib.community` in `scripts/MainActivity.kt`, `scripts/android-patch.mjs` and `tests/device.mjs`.
 
@@ -49,7 +49,7 @@ base64 -w0 android.p12
 
 **التوقيع:** أضف الأسرار المذكورة في الجدول أعلاه من Settings ثم Secrets and variables ثم Actions. مفتاح أندرويد يُنشأ مرة واحدة بالأمرين أعلاه. احتفظ بنسخة منه، فإن ضاع لا يستطيع المستخدمون تثبيت التحديث فوق النسخة الموجودة عندهم. شهادة ويندوز اختيارية.
 
-**نشر إصدار:** ادفع وسماً مثل `v1.0.1`. يلزم مفتاح أندرويد، لأن أندرويد لا يثبّت تطبيقاً غير موقّع.
+**نشر إصدار:** ادفع وسماً مثل `v1.0.1`. بلا مفتاح أندرويد تُبنى الملفات ولا يُنشر إصدار، لأن أندرويد لا يثبّت تطبيقاً غير موقّع.
 
 **نسختك الخاصة:** غيّر `identifier` و`productName` في `app/tauri.conf.json`، واسم الحزمة `app.mohasib.community` في `scripts/MainActivity.kt` و`scripts/android-patch.mjs` و`tests/device.mjs`.
 

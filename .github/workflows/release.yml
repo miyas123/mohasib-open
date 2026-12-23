@@ -56,17 +56,20 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.files.outputs.version }}
+      signed: ${{ steps.key.outputs.signed }}
     steps:
       - name: مفتاح التوقيع
+        id: key
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then echo "::notice::لا مفتاح توقيع: يُبنى التطبيق بلا توقيع"; exit 0; fi
+          if [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then echo "::warning::لا مفتاح توقيع: يُبنى التطبيق بلا توقيع، ولا يُنشر إصدار لأن أندرويد لا يثبّته (docs/BUILD.md)"; exit 0; fi
           echo "$ANDROID_KEYSTORE" | base64 -d -i > "$RUNNER_TEMP/android.p12"
           keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/android.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1 \
             || { echo "::error title=مفتاح أندرويد غير صالح::محتوى المفتاح أو كلمة مروره غير صحيح."; exit 1; }
           echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/android.p12" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v5
@@ -79,10 +82,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { key: android }
 
-      - name: لا إصدار بلا مفتاح توقيع (أندرويد لا يثبّت تطبيقاً غير موقّع)
-        if: (startsWith(github.ref, 'refs/tags/v') || inputs.release) && env.ANDROID_KEYSTORE_FILE == ''
-        run: |
-          echo "::error::أضف السرّين ANDROID_KEYSTORE وANDROID_KEYSTORE_PASSWORD أولاً (docs/BUILD.md)"; exit 1
       - name: رقم الإصدار من الوسم
         if: startsWith(github.ref, 'refs/tags/v')
         run: node scripts/set-version.mjs "${GITHUB_REF_NAME#v}"
@@ -235,7 +234,7 @@ jobs:
 
   release:
     name: نشر الإصدار
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.release) && needs.android.outputs.signed == 'true'
     needs: [test, android, android-run, windows]
     runs-on: ubuntu-latest
     steps:
