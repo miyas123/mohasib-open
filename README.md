@@ -45,7 +45,7 @@ let tea = app.call("item_save", json!({"name": "Tea", "cur": "USD", "price": "3"
 app.call("sale", json!({"lines": [{"item": tea["id"], "qty": "4"}]}))?;
 ```
 
-Try it with `cargo run -p mohasib-core --example quickstart`.
+Try it with `cargo run -p mohasib-core --example quickstart`. All commands, with their fields, permissions and examples: [docs/API.md](docs/API.md).
 
 | Folder | Contents |
 |---|---|
@@ -62,6 +62,10 @@ How it works:
 - Messages between devices are encrypted with a key unique to each device, handed over by QR code.
 
 The full design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Arabic).
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) shows how to run the tests, and adds a command and a report step by step. Report security problems privately, as in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Internet use
 

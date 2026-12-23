@@ -67,7 +67,7 @@ app.call("sale", json!({"lines": [{"item": tea["id"], "qty": "4"}]}))?;
 
 <div dir="rtl">
 
-جرّبها بالأمر `cargo run -p mohasib-core --example quickstart`.
+جرّبها بالأمر `cargo run -p mohasib-core --example quickstart`. كل الأوامر بحقولها وصلاحياتها وأمثلتها في [docs/API.md](docs/API.md) (بالإنجليزية).
 
 | المجلد | ما فيه |
 |---|---|
@@ -77,6 +77,10 @@ app.call("sale", json!({"lines": [{"item": tea["id"], "qty": "4"}]}))?;
 | `tests/` | اختبار المتصفح، واختبار الجهازين، وتشغيل البرنامج المبني نفسه |
 
 كيف يعمل من الداخل: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## المساهمة
+
+في [CONTRIBUTING.md](CONTRIBUTING.md) تشغيل الاختبارات، وإضافة أمر وتقرير خطوة بخطوة. المشكلات الأمنية يُبلَّغ عنها بشكل خاص كما في [SECURITY.md](SECURITY.md). والتغييرات في [CHANGELOG.md](CHANGELOG.md).
 
 ## استعمال الإنترنت
 
