@@ -1,36 +1,66 @@
+//! The built-in chart of accounts. Codes are fixed: operations and posting rules refer to them.
+//!
 //! دليل الحسابات الجاهز (على طريقة Akaunting: أصول، خصوم، حقوق ملكية، إيرادات، مصاريف).
 //! الحسابات المعرّفة هنا ثابتة في كل الأجهزة؛ المدير يضيف حسابات أخرى بعملية AccountSave.
 
 use crate::ops::{AccKind, Cur};
 
+/// Cash box in pounds.
 pub const CASH_SYP: &str = "1101";
+/// Cash box in dollars.
 pub const CASH_USD: &str = "1102";
+/// Bank account.
 pub const BANK: &str = "1103";
+/// What customers owe.
 pub const RECEIVABLE: &str = "1110";
+/// Stock at cost.
 pub const INVENTORY: &str = "1120";
+/// Advances to staff.
 pub const ADVANCES: &str = "1130";
+/// Fixed assets at cost.
 pub const FIXED_ASSETS: &str = "1201";
+/// Accumulated depreciation.
 pub const ACCUM_DEPRECIATION: &str = "1202";
+/// What the shop owes to vendors.
 pub const PAYABLE: &str = "2101";
+/// Owner's capital.
 pub const CAPITAL: &str = "3101";
+/// Opening balances.
 pub const OPENING: &str = "3102";
+/// Currency exchange: keeps each currency balanced on its own.
 pub const EXCHANGE: &str = "3103";
+/// Sales.
 pub const SALES: &str = "4101";
+/// Returns from customers.
 pub const SALES_RETURNS: &str = "4102";
+/// Other income.
 pub const OTHER_INCOME: &str = "4103";
+/// Cost of goods sold.
 pub const COGS: &str = "5101";
+/// Salaries.
 pub const SALARIES: &str = "5102";
+/// Depreciation expense.
 pub const DEPRECIATION: &str = "5106";
+/// Stock-count differences.
 pub const STOCK_DIFF: &str = "5107";
+/// Other expenses.
 pub const OTHER_EXPENSE: &str = "5199";
 // رموز الإصدار 2.3 تنتهي بـ 9x: لا يولّدها البرنامج لحسابات المستخدم، فلا تتعارض مع ما أضافه سابقاً
+/// Cheques received and not collected yet.
 pub const CHECKS_IN: &str = "1190";
+/// Cheques given and not paid yet.
 pub const CHECKS_OUT: &str = "2190";
+/// Sales tax owed.
 pub const TAX: &str = "2191";
+/// Stock value changed by a price change that includes the cost.
 pub const REVALUATION: &str = "3190";
+/// Discounts given to customers.
 pub const DISCOUNTS: &str = "4190";
+/// Delivery and extras charged to customers.
 pub const SHIPPING: &str = "4191";
 
+/// Built-in accounts: code, name, kind, parent, and whether it is a cash box.
+///
 /// (الرمز، الاسم، النوع، الأب، صندوق؟)
 pub const DEFAULT: &[(&str, &str, AccKind, &str, bool)] = &[
     ("1", "الأصول", AccKind::Asset, "", false),
@@ -73,6 +103,8 @@ pub const DEFAULT: &[(&str, &str, AccKind, &str, bool)] = &[
     (OTHER_EXPENSE, "مصاريف أخرى", AccKind::Expense, "5", false),
 ];
 
+/// Currency of a built-in cash box; empty means any.
+///
 /// عملة الصندوق الجاهز (فارغ = كل العملات)
 pub fn box_cur(id: &str) -> &'static str {
     match id {
@@ -82,6 +114,8 @@ pub fn box_cur(id: &str) -> &'static str {
     }
 }
 
+/// Code of the default cash box of a currency. It is created with the first amount in it.
+///
 /// رمز الصندوق الذي يُنشأ للعملة عند أول مبلغ بها
 pub fn home_box(cur: Cur) -> String {
     match cur {
@@ -91,6 +125,8 @@ pub fn home_box(cur: Cur) -> String {
     }
 }
 
+/// Accounts whose lines must name a party: receivables, payables and staff advances.
+///
 /// حسابات يحتاجها النظام ولا تُستخدم في القيود اليدوية للأطراف إلا بطرف
 pub fn needs_party(acc: &str) -> bool {
     acc == RECEIVABLE || acc == PAYABLE || acc == ADVANCES

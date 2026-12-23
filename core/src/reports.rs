@@ -1,3 +1,5 @@
+//! Financial reports. All of them are calculated from the journal lines, so they always agree with each other.
+//!
 //! التقارير المالية: كلها تُحسب من القيود (jlines) فتبقى متسقة دائماً.
 //! كل مبلغ لكل عملة على حدة (ops::Sums): لا تحويل تلقائي بين العملات.
 
@@ -9,9 +11,12 @@ use crate::money::value_m;
 use crate::ops::{Cur, Envelope, Op, Rates, Sums};
 use crate::store::{Store, R};
 
+/// One day in ms.
 pub const DAY: i64 = 86_400_000;
 const TZ: i64 = 3 * 3600 * 1000;
 
+/// Start of the day, UTC+3.
+///
 /// بداية اليوم بتوقيت سوريا
 pub fn day_start(ms: i64) -> i64 {
     (ms + TZ).div_euclid(DAY) * DAY - TZ
@@ -39,6 +44,8 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Adds months to a date, keeping within the last day of the month.
+///
 /// يضيف أشهراً لتاريخ (مع ضبط آخر الشهر)
 pub fn add_months(ms: i64, n: i64) -> i64 {
     let local = ms + TZ;
@@ -51,6 +58,8 @@ pub fn add_months(ms: i64, n: i64) -> i64 {
     days_from_civil(ny, nm, d.min(last)) * DAY + rem - TZ
 }
 
+/// `YYYY-MM-DD` to the start of that day, UTC+3.
+///
 /// "YYYY-MM-DD" → بداية ذلك اليوم بتوقيت سوريا
 pub fn parse_date(v: &str) -> R<i64> {
     let v = crate::money::normalize(v.trim());
@@ -62,12 +71,16 @@ pub fn parse_date(v: &str) -> R<i64> {
     }
 }
 
+/// Start of the month, UTC+3.
+///
 /// بداية الشهر بتوقيت سوريا
 pub fn month_start(ms: i64) -> i64 {
     let (y, m, _) = civil((ms + TZ).div_euclid(DAY));
     days_from_civil(y, m, 1) * DAY - TZ
 }
 
+/// Refuses a document dated in a closed period.
+///
 /// قفل الفترة: لا يُسجَّل ولا يُلغى مستند بتاريخ القفل أو قبله
 pub fn check_lock(s: &Store, at: i64) -> R<()> {
     let Some(d) = s.setting("lock").filter(|d| !d.is_empty()) else { return Ok(()) };
@@ -79,6 +92,8 @@ pub fn check_lock(s: &Store, at: i64) -> R<()> {
 
 // ---------- دليل الحسابات وأرصدته ----------
 
+/// Accounts with their balance per currency up to a date; debit is positive.
+///
 /// الحسابات مع رصيد كل عملة (موجب = مدين) حتى تاريخ to
 pub fn accounts(s: &Store, to: Option<i64>) -> R<Vec<Value>> {
     s.rows(
@@ -91,6 +106,8 @@ pub fn accounts(s: &Store, to: Option<i64>) -> R<Vec<Value>> {
     .map(|v| v.into_iter().map(crate::store::bools(&["is_box", "bank", "system", "closed", "fixed"])).collect())
 }
 
+/// Cash boxes with their balances. A closed box appears only when it holds money again.
+///
 /// الصناديق (حسابات النقد) وأرصدتها. المحذوف لا يظهر إلا إن عاد إليه رصيد (إلغاء سند قديم)
 pub fn boxes(s: &Store) -> R<Vec<Value>> {
     let mut list: Vec<Value> = accounts(s, None)?.into_iter().filter(|a| a["is_box"] == json!(true) && (a["closed"] == json!(false) || a["total"] != json!({}))).collect();
@@ -140,6 +157,8 @@ fn held(s: &Store, id: &str, total: &Sums) -> R<Sums> {
     Ok(out)
 }
 
+/// Trial balance: opening, movement and closing. Debit equals credit in each currency.
+///
 /// ميزان المراجعة لفترة: رصيد أول المدة، وحركتها (مدين ودائن)، والرصيد الختامي الذي يجب أن يتساوى مدينه ودائنه لكل عملة
 pub fn trial_balance(s: &Store, from: i64, to: i64) -> R<Value> {
     let rows = s.rows(
@@ -175,6 +194,8 @@ fn negate(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
+/// Income statement for a period.
+///
 /// قائمة الدخل (الأرباح والخسائر) لفترة
 pub fn income_statement(s: &Store, from: i64, to: i64) -> R<Value> {
     let income = negate(sum_kind(s, "income", from, to)?);
@@ -183,6 +204,8 @@ pub fn income_statement(s: &Store, from: i64, to: i64) -> R<Value> {
     Ok(json!({"income": income, "expense": expense, "income_total": i, "expense_total": x, "net": i.clone().sub(&x)}))
 }
 
+/// Balance sheet up to a date: assets = liabilities + equity, with the profit included.
+///
 /// الميزانية العمومية حتى تاريخ: الأصول = الخصوم + حقوق الملكية (مع ربح الفترة)
 pub fn balance_sheet(s: &Store, to: Option<i64>) -> R<Value> {
     let to = to.unwrap_or(i64::MAX);
@@ -199,6 +222,8 @@ pub fn balance_sheet(s: &Store, to: Option<i64>) -> R<Value> {
     Ok(json!({"assets": assets, "liabilities": liab, "equity": equity, "assets_total": a, "liabilities_total": l, "equity_total": q, "balanced": balanced}))
 }
 
+/// Discounts on documents by kind: line discounts and each line's share of the document discount.
+///
 /// الخصومات على المستندات لفترة حسب نوعها: خصم كل سطر وحصته من خصم الفاتورة
 pub fn discounts(s: &Store, from: i64, to: i64) -> R<Value> {
     let rows = s.rows(
@@ -229,6 +254,8 @@ pub fn discounts(s: &Store, from: i64, to: i64) -> R<Value> {
     Ok(json!({"rows": out, "totals": totals}))
 }
 
+/// Ledger of one account, and of one party when given, with a running balance.
+///
 /// دفتر الأستاذ لحساب (واختيارياً لطرف): رصيد أول المدة ثم الحركات مع الرصيد الجاري
 pub fn ledger(s: &Store, account: &str, party: Option<&str>, from: i64, to: i64) -> R<Value> {
     let name = s.row("SELECT name, kind FROM accounts WHERE id=?1", [account])?.ok_or("الحساب غير موجود")?;
@@ -253,6 +280,8 @@ pub fn ledger(s: &Store, account: &str, party: Option<&str>, from: i64, to: i64)
     Ok(json!({"account": account, "name": name["name"], "kind": name["kind"], "open": open, "lines": lines, "total": bal}))
 }
 
+/// Journal entries of a period.
+///
 /// القيود (دفتر اليومية) لفترة
 pub fn journal(s: &Store, from: i64, to: i64, limit: i64) -> R<Vec<Value>> {
     let mut js = s.rows(
@@ -270,6 +299,8 @@ pub fn journal(s: &Store, from: i64, to: i64, limit: i64) -> R<Vec<Value>> {
     Ok(js.into_iter().map(crate::store::bools(&["voided"])).collect())
 }
 
+/// Cash flow: money in and out of the boxes by kind of operation.
+///
 /// التدفق النقدي: الداخل والخارج من الصناديق حسب نوع العملية
 pub fn cash_flow(s: &Store, from: i64, to: i64) -> R<Value> {
     let rows = s.rows(
@@ -293,6 +324,8 @@ pub fn cash_flow(s: &Store, from: i64, to: i64) -> R<Value> {
 
 // ---------- الذمم ----------
 
+/// Age of debts; payments settle the oldest first. `side`: `r` for customers, `p` for vendors.
+///
 /// أعمار الذمم: الرصيد المتبقي يُنسب لأحدث الحركات (الأقدم يُسدَّد أولاً)
 /// side: "r" = ذمم الزبائن، "p" = ذمم الموردين
 pub fn aging(s: &Store, side: &str, now: i64) -> R<Value> {
@@ -343,6 +376,8 @@ pub fn aging(s: &Store, side: &str, now: i64) -> R<Value> {
 
 // ---------- الأقساط ----------
 
+/// Installment plans of a party with their schedule.
+///
 /// خطط تقسيط طرف مع جدول الأقساط. دفعة قسط بعينه تُحسب له، وبقية ما دُفع بعد إنشاء الخطة يسدّد الأقدم أولاً.
 pub fn installments_for(s: &Store, party: &str) -> R<Vec<Value>> {
     use std::collections::HashMap;
@@ -404,6 +439,8 @@ pub fn installments_for(s: &Store, party: &str) -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// All open plans with their parties.
+///
 /// كل الخطط القائمة مع أصحابها
 pub fn installments_all(s: &Store) -> R<Vec<Value>> {
     let mut out = vec![];
@@ -417,6 +454,8 @@ pub fn installments_all(s: &Store) -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// Installments due up to a date, late ones included.
+///
 /// الأقساط المستحقة حتى تاريخ (المتأخرة والقريبة)
 pub fn installments_due(s: &Store, until: i64) -> R<Vec<Value>> {
     let mut out = vec![];
@@ -436,6 +475,8 @@ pub fn installments_due(s: &Store, until: i64) -> R<Vec<Value>> {
 
 // ---------- المخزون ----------
 
+/// Stock value at average cost, or first in, first out with `fifo`.
+///
 /// قيمة المخزون بمتوسط التكلفة، أو بأن الأقدم دخولاً خرج أولاً (fifo)
 pub fn inventory(s: &Store, wh: Option<&str>, fifo: bool) -> R<Value> {
     let rows = s.rows(
@@ -476,11 +517,15 @@ fn fifo_value(s: &Store, item: &str, qty: i64, avg: i64) -> R<i64> {
     Ok(value + value_m(left, avg))
 }
 
+/// Items at or below their alert quantity.
+///
 /// أصناف تحت حد التنبيه
 pub fn low_stock(s: &Store) -> R<Vec<Value>> {
     s.rows("SELECT id, name, unit, qty, min_qty, category, shelf FROM items WHERE archived=0 AND min_qty>0 AND qty<=min_qty ORDER BY name", [])
 }
 
+/// Items in stock that expire within `days`, or already have.
+///
 /// أصناف لها كمية وتنتهي صلاحيتها خلال مدة (أو انتهت)
 pub fn expiring(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
     s.rows(
@@ -489,6 +534,8 @@ pub fn expiring(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
     )
 }
 
+/// Items in stock that were not sold for `days`.
+///
 /// أصناف راكدة: عندها كمية ولم تُبع منذ مدة
 pub fn slow_items(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
     s.rows(
@@ -498,6 +545,8 @@ pub fn slow_items(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
     )
 }
 
+/// Profit by item, after discounts and returns, at the cost recorded with each sale.
+///
 /// الربح حسب الصنف لفترة (المبيعات بعد الخصم ناقص المرتجعات، بالتكلفة المسجلة عند البيع)
 pub fn profit_by_item(s: &Store, from: i64, to: i64) -> R<Vec<Value>> {
     use std::collections::BTreeMap;
@@ -528,6 +577,8 @@ pub fn profit_by_item(s: &Store, from: i64, to: i64) -> R<Vec<Value>> {
 
 // ---------- الرواتب والأصول ----------
 
+/// Staff: salary, what was paid for the month, and advances.
+///
 /// الموظفون: الراتب، المدفوع لشهر، ورصيد السلف
 pub fn payroll(s: &Store, month: &str) -> R<Vec<Value>> {
     s.rows(
@@ -540,6 +591,7 @@ pub fn payroll(s: &Store, month: &str) -> R<Vec<Value>> {
     .map(|v| v.into_iter().map(crate::store::bools(&["active", "manager", "has_pin"])).collect())
 }
 
+/// Fixed assets with depreciation and book value.
 pub fn assets(s: &Store) -> R<Vec<Value>> {
     s.rows(
         "SELECT a.id, a.name, a.code, a.category, a.cur, a.cost, a.salvage, a.life, a.bought_at, a.disposed,
@@ -559,6 +611,8 @@ pub fn assets(s: &Store) -> R<Vec<Value>> {
 
 // ---------- السجل والمراجعة ----------
 
+/// An amount (× 100) as text: `12,500` or `3.5`.
+///
 /// مبلغ (×100) كنص: 12,500 أو 3.5
 pub fn num_text(v: i64) -> String {
     let (neg, a) = (v < 0, v.unsigned_abs());
@@ -578,6 +632,8 @@ pub fn num_text(v: i64) -> String {
     s
 }
 
+/// An amount with its currency inside Arabic text.
+///
 /// مبلغ مقروء داخل نص عربي: 12,500 ل.س أو 3.5 دولار
 pub fn money(v: i64, cur: &Cur) -> String {
     format!("{} {}", num_text(v), crate::currencies::unit(*cur))
@@ -609,6 +665,8 @@ fn acc_name(s: &Store, id: &str) -> String {
     s.row("SELECT name FROM accounts WHERE id=?1", [id]).ok().flatten().and_then(|r| r["name"].as_str().map(String::from)).unwrap_or_else(|| id.into())
 }
 
+/// Short Arabic description of an operation, for the audit log and warnings. A new operation needs its text here.
+///
 /// وصف عربي قصير للعملية
 pub fn describe(s: &Store, env: &Envelope) -> String {
     match &env.op {
@@ -717,6 +775,8 @@ fn op_row(s: &Store, env: &Envelope, mine: &str) -> Value {
     })
 }
 
+/// Audit log, newest first. `q`: words of the description or the author.
+///
 /// سجل التدقيق: كل العمليات من الأحدث. `q`: كلمات من الوصف أو اسم من سجّلها
 pub fn audit(s: &Store, limit: i64, offset: i64, q: &str) -> R<Vec<Value>> {
     let mine = s.device_id();
@@ -744,6 +804,8 @@ pub fn audit(s: &Store, limit: i64, offset: i64, q: &str) -> R<Vec<Value>> {
     }
 }
 
+/// Employees' operations the manager has not reviewed.
+///
 /// عمليات الموظفين التي لم يراجعها المدير
 pub fn review_queue(s: &Store) -> R<Vec<Value>> {
     let mine = s.device_id();
@@ -843,6 +905,7 @@ fn staff_warn(s: &Store, env: &Envelope, history: &mut Option<Prices>) -> R<Opti
     Ok((!out.is_empty()).then(|| out.join(" · ")))
 }
 
+/// Number of operations waiting for review.
 pub fn review_count(s: &Store) -> i64 {
     s.int(&format!("SELECT COUNT(*) FROM ops WHERE {BY_STAFF} AND {TO_REVIEW}"), [s.device_id()]).unwrap_or(0)
 }

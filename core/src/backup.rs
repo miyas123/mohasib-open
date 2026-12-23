@@ -1,3 +1,5 @@
+//! Backup: one compressed file with the whole log and the keys of paired devices. It is not encrypted.
+//!
 //! النسخة الاحتياطية: ملف واحد مضغوط فيه سجل العمليات كاملاً ومفاتيح الأجهزة المربوطة.
 
 use std::io::{Read, Write};
@@ -32,6 +34,8 @@ struct Backup {
     ops: Vec<Envelope>,
 }
 
+/// Date as `YYYY-MM-DD`, UTC+3.
+///
 /// تاريخ بصيغة YYYY-MM-DD (بتوقيت سوريا UTC+3).
 pub fn date_string(ms: i64) -> String {
     let days = (ms + 3 * 3600 * 1000).div_euclid(86_400_000);
@@ -48,6 +52,7 @@ pub fn date_string(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Makes a backup of the manager's device: a file name and its bytes.
 pub fn export(store: &Store) -> R<(String, Vec<u8>)> {
     if store.role() != Some(Role::Manager) {
         return Err("النسخ الاحتياطي من جهاز المدير".into());
@@ -75,6 +80,8 @@ pub fn export(store: &Store) -> R<(String, Vec<u8>)> {
     Ok((format!("mohasib-{}.mhb", date_string(b.at)), data))
 }
 
+/// Replaces all data of this device with a backup, and makes it the manager's device.
+///
 /// يستبدل كل بيانات هذا الجهاز بالنسخة، ويصبح هو جهاز المدير.
 pub fn import(store: &Store, data: &[u8]) -> R<()> {
     if store.role() == Some(Role::Employee) {

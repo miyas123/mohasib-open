@@ -1,3 +1,6 @@
+//! Sync over the shop's Wi-Fi: the manager's device runs a small server, and employee devices connect to it directly.
+//! Messages are encrypted with a key for each device, handed over at pairing. Nothing goes through the internet.
+//!
 //! المزامنة بين المدير والموظفين: جهاز المدير خادم صغير على شبكة الواي فاي، وجهاز الموظف يتصل به مباشرة.
 //! الرسائل مشفّرة بمفتاح خاص لكل جهاز يُسلَّم عند الربط برمز QR.
 //! لا شيء يمر عبر الإنترنت.
@@ -16,11 +19,17 @@ use crate::ops::{now_ms, Envelope, Line, Op, RetLine, Sums, Terms};
 use crate::money::{MAX, TOO_BIG};
 use crate::store::{Role, Store};
 
+/// TCP port of the manager's server. The next nine are tried when it is taken.
 pub const DEFAULT_PORT: u16 = 47321;
+/// UDP port on which the manager's device answers a search.
 pub const DISCOVERY_PORT: u16 = 47322;
 const PAGE: i64 = 500;
+/// Protocol version. Raise it when the meaning of what devices exchange changes; older employee devices are then asked to update.
+///
 /// إصدار بروتوكول المزامنة: يرتفع عند إضافة عمليات لا يفهمها الإصدار الأقدم
 pub const PROTO: u32 = 5;
+/// Life of a pairing code: 15 minutes.
+///
 /// صلاحية رمز الربط: 15 دقيقة
 pub const PAIR_TTL_MS: i64 = 15 * 60 * 1000;
 
@@ -38,6 +47,7 @@ struct PairResp {
     manager: String,
 }
 
+/// What an employee's device sends: its position in the log, and its new operations.
 #[derive(Serialize, Deserialize)]
 pub struct SyncReq {
     /// إصدار بروتوكول المزامنة (الإصدار 2.0 لا يرسله)
@@ -48,6 +58,8 @@ pub struct SyncReq {
     pub ops: Vec<Envelope>,
 }
 
+/// The manager's reply: numbered operations after that position, and the ids it refused.
+/// `more`: another page follows. `reset`: the manager's log changed (a restored backup), so start again.
 #[derive(Serialize, Deserialize, Default)]
 pub struct SyncResp {
     pub epoch: String,
@@ -59,6 +71,7 @@ pub struct SyncResp {
 
 // ---------- رمز الربط ----------
 
+/// A decoded pairing code.
 pub struct PairCode {
     /// عنوان جهاز المدير على الواي فاي
     pub addr: SocketAddrV4,
@@ -66,6 +79,8 @@ pub struct PairCode {
     pub key: String,
 }
 
+/// Pairing code: "MH" + base64url(IPv4 address + port + key).
+///
 /// "MH" + base64url(عنوان IPv4 + المنفذ + مفتاح الربط)
 pub fn encode_pair_code(addr: SocketAddrV4, key_b64: &str) -> String {
     let key = base64::engine::general_purpose::STANDARD.decode(key_b64).unwrap_or_default();
@@ -76,6 +91,7 @@ pub fn encode_pair_code(addr: SocketAddrV4, key_b64: &str) -> String {
     format!("MH{}", B64U.encode(raw))
 }
 
+/// Reads a pairing code.
 pub fn decode_pair_code(code: &str) -> R<PairCode> {
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let body = code.strip_prefix("MH").ok_or("رمز الربط غير صحيح")?;
@@ -91,6 +107,8 @@ pub fn decode_pair_code(code: &str) -> R<PairCode> {
 
 // ---------- قواعد قبول العمليات ----------
 
+/// Checks that an operation makes sense, whichever device it came from: amounts, dates, required fields. A new operation needs its rules here.
+///
 /// فحص منطقي لعملية قبل تسجيلها (من أي جهاز).
 pub fn validate(op: &Op) -> R<()> {
     let nonempty = |s: &str, what: &str| if s.trim().is_empty() { Err(format!("{what} مطلوب")) } else { Ok(()) };
@@ -318,6 +336,8 @@ fn box_ok(store: &Store, cash: &Option<String>) -> bool {
     }
 }
 
+/// Whether the manager accepts an operation from an employee's device: permissions, references and limits.
+///
 /// هل يقبل المدير هذه العملية القادمة من جهاز آخر؟
 fn accept_remote(store: &Store, env: &Envelope) -> bool {
     if validate(&env.op).is_err() {
@@ -369,10 +389,13 @@ fn staff_void_ok(store: &Store, target: &str) -> bool {
 
 // ---------- جهة المدير ----------
 
+/// A new id for the log. When it changes, employee devices upload everything again.
 pub fn new_epoch() -> String {
     crate::ops::new_id()
 }
 
+/// Starts a new pairing code, valid for 15 minutes, for the first device that uses it.
+///
 /// يبدأ رمز ربط جديد صالحاً 15 دقيقة، لأول جهاز يستعمله.
 pub fn start_pairing(store: &Store) -> R<String> {
     let key = crypto::new_key();
@@ -382,6 +405,7 @@ pub fn start_pairing(store: &Store) -> R<String> {
     Ok(key)
 }
 
+/// Manager's side of pairing: takes the encrypted request and returns the encrypted reply, or an HTTP status and a text.
 pub fn handle_pair(store: &Store, body: &str) -> Result<String, (u16, String)> {
     let wire: Wire = serde_json::from_str(body).map_err(|_| (400, "طلب غير صحيح".to_string()))?;
     let key = store.meta("pair_key").ok_or((410, "انتهت صلاحية رمز الربط، اطلب من المدير رمزاً جديداً".to_string()))?;
@@ -413,6 +437,7 @@ pub fn handle_pair(store: &Store, body: &str) -> Result<String, (u16, String)> {
     crypto::seal(&key, &store.device_id(), &serde_json::to_vec(&resp).unwrap()).map_err(|m| (500, m))
 }
 
+/// Manager's side of a sync: checks each operation, numbers and applies the accepted ones, and replies with what is new.
 pub fn handle_sync(store: &Store, body: &str) -> Result<String, (u16, String)> {
     let wire: Wire = serde_json::from_str(body).map_err(|_| (400, "طلب غير صحيح".to_string()))?;
     let (key, revoked) = store
@@ -456,6 +481,8 @@ pub fn handle_sync(store: &Store, body: &str) -> Result<String, (u16, String)> {
     crypto::seal(&key, &store.device_id(), &serde_json::to_vec(&resp).unwrap()).map_err(|m| (500, m))
 }
 
+/// Starts the manager's sync server and returns its port.
+///
 /// خادم المزامنة على جهاز المدير. يعيد المنفذ الذي يعمل عليه.
 pub fn start_server(store: Arc<Mutex<Store>>, first_port: u16) -> R<u16> {
     let mut last_err = String::new();
@@ -565,8 +592,11 @@ fn post(addr: &str, path: &str, body: String) -> Result<String, NetErr> {
 }
 
 const OLD_EMPLOYEE: &str = "برنامج محاسب على جهاز الموظف قديم. حدّثه إلى آخر إصدار ثم زامن";
+/// Error text when the manager's device does not answer.
 pub const UNREACHABLE: &str = "تعذر الوصول إلى جهاز المدير. تأكد أن الجهازين على نفس شبكة الواي فاي وأن البرنامج مفتوح على جهاز المدير";
 
+/// Looks for the manager's device of this shop with a broadcast on the local network.
+///
 /// يبحث عن جهاز المدير على الشبكة المحلية برسالة بث.
 pub fn discover(shop_id: &str) -> Option<SocketAddr> {
     let sock = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
@@ -588,6 +618,8 @@ pub fn discover(shop_id: &str) -> Option<SocketAddr> {
     None
 }
 
+/// Pairs this device with the manager's device. The first sync follows from `api.rs`.
+///
 /// يربط هذا الجهاز بجهاز المدير برمز الربط، على شبكة الواي فاي نفسها.
 /// المزامنة الأولى بعده من api.rs.
 pub fn join(store: &Mutex<Store>, code: &str, name: &str) -> R<()> {
@@ -627,6 +659,7 @@ pub fn join(store: &Mutex<Store>, code: &str, name: &str) -> R<()> {
     })
 }
 
+/// Number of operations received and sent in a sync.
 #[derive(Default)]
 pub struct SyncOutcome {
     pub received: usize,
@@ -735,6 +768,8 @@ fn apply_response(store: &Mutex<Store>, text: &str) -> R<(Next, usize)> {
     Ok((if resp.more { Next::More } else { Next::Done }, resp.ops.len()))
 }
 
+/// One full sync of an employee's device: sends pending operations and receives what is new. The network runs while the database is unlocked.
+///
 /// مزامنة واحدة على الواي فاي: يرفع العمليات المعلّقة ويستلم الجديد من المدير.
 pub fn sync_once(store: &Mutex<Store>) -> R<SyncOutcome> {
     let mut out = SyncOutcome::default();

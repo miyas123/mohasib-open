@@ -1,3 +1,5 @@
+//! Applies operations to the state: stock, cost, documents, and a balanced double entry for each financial operation.
+//!
 //! تطبيق العمليات على الحالة: المخزون والتكلفة والمستندات، وقيد مزدوج متوازن لكل عملية مالية.
 //! كل عملة تتوازن وحدها (مدين = دائن)، وتصريف العملات يمر بحساب «تصريف العملات».
 
@@ -74,6 +76,8 @@ pub(crate) fn nets(lines: &[Line], terms: &Terms) -> (Sums, Vec<i64>, Vec<i64>) 
     (sub, totals, net)
 }
 
+/// Net total of a document per currency: lines − discount + tax + delivery.
+///
 /// صافي الفاتورة لكل عملة: الأسطر − الخصم + الضريبة + النقل
 pub fn doc_total(lines: &[Line], t: &Terms) -> Sums {
     nets(lines, t).0.sub(&t.disc).add(&t.tax).add(&t.ship)
@@ -238,6 +242,7 @@ impl Store {
         Ok(r.map(|(q, c, cur, n)| (q, c, Cur::parse(&cur).unwrap_or(Cur::SYP), n)))
     }
 
+    /// Quantity of an item in a warehouse × 1000.
     pub fn wh_qty(&self, item: &str, wh: &str) -> R<i64> {
         self.int("SELECT COALESCE(SUM(qty),0) FROM stock WHERE item=?1 AND wh=?2", params![item, wh])
     }
@@ -325,6 +330,10 @@ impl Store {
         Ok(())
     }
 
+    /// Applies one operation to the state.
+    ///
+    /// It must be deterministic: the same log gives the same state on every device. So it reads no clock, no random numbers,
+    /// and no setting of this device. After a change here, raise `STATE_VERSION` in `store.rs`.
     pub fn apply(&self, env: &Envelope) -> R<()> {
         let c = &self.conn;
         match &env.op {

@@ -1,3 +1,5 @@
+//! What the screens show: document lists, quotes, item card, shifts, alerts, sales representatives and the home page.
+//!
 //! القوائم والشاشات المجمّعة: سجل الفواتير، العروض، بطاقة الصنف، الورديات، التنبيهات، المندوبون، لوحة البداية.
 //! كلها للقراءة، وتُحسب من الجداول نفسها التي تبني التقارير.
 
@@ -28,6 +30,8 @@ fn weight(rates: &Rates, v: &Value) -> i64 {
     rates.all(&Sums::of(v), if rates.per(Cur::SYP) > 0 { Cur::USD } else { Cur::SYP })
 }
 
+/// What was paid of an invoice in one currency, in that currency.
+///
 /// ما دُفع من فاتورة بعملة واحدة، بعملتها
 pub fn bill_paid(terms: &Value) -> Value {
     let Ok(Terms { bill: Some(b), pay, rate, .. }) = serde_json::from_value::<Terms>(terms.clone()) else { return Value::Null };
@@ -47,6 +51,8 @@ fn matches(q: &str, row: &Value, keys: &[&str]) -> bool {
 
 // ---------- الفواتير ----------
 
+/// Sales, purchases and returns of a period with a summary. Empty `kind` means all.
+///
 /// سجل الفواتير والمرتجعات في فترة، مع ملخصها. kind فارغ = الكل
 pub fn invoices(s: &Store, kind: &str, from: i64, to: i64, q: &str, who: Option<&str>, limit: usize) -> R<Value> {
     let doc = |kind: &str, table: &str, party: &str, credit: &str, cost: &str| {
@@ -105,6 +111,8 @@ pub fn invoices(s: &Store, kind: &str, from: i64, to: i64, q: &str, who: Option<
     Ok(json!({"rows": rows, "total": total, "summary": summary}))
 }
 
+/// Quotes and purchase orders with their status.
+///
 /// عروض الأسعار وأوامر الشراء مع حالتها
 pub fn quotes(s: &Store, id: Option<&str>) -> R<Vec<Value>> {
     let now = reports::day_start(crate::ops::now_ms());
@@ -135,6 +143,8 @@ pub fn quotes(s: &Store, id: Option<&str>) -> R<Vec<Value>> {
 
 // ---------- المخزون ----------
 
+/// Movements of an item in a period, with the balance after each.
+///
 /// بطاقة الصنف: كل حركاته في فترة مع الرصيد بعد كل حركة
 pub fn item_card(s: &Store, item: &str, wh: Option<&str>, from: i64, to: i64) -> R<Value> {
     let it = s.item(item)?.ok_or("الصنف غير موجود")?;
@@ -155,6 +165,8 @@ pub fn item_card(s: &Store, item: &str, wh: Option<&str>, from: i64, to: i64) ->
     Ok(json!({"item": it, "open": open, "rows": rows, "in": qin, "out": qout, "balance": bal}))
 }
 
+/// Warehouses with their number of items and stock value.
+///
 /// المستودعات مع عدد الأصناف وقيمة المخزون في كل منها
 pub fn warehouses(s: &Store) -> R<Vec<Value>> {
     let mut list = s.warehouses()?;
@@ -172,6 +184,8 @@ pub fn warehouses(s: &Store) -> R<Vec<Value>> {
     Ok(list)
 }
 
+/// Recipes with the cost of one unit from its parts now.
+///
 /// وصفات التصنيع مع تكلفة المنتج الواحد من مكوّناته الآن
 pub fn recipes(s: &Store) -> R<Vec<Value>> {
     let rates = s.rates()?;
@@ -197,6 +211,7 @@ pub fn recipes(s: &Store) -> R<Vec<Value>> {
     Ok(list)
 }
 
+/// Production runs, newest first.
 pub fn productions(s: &Store) -> R<Vec<Value>> {
     s.rows(
         "SELECT p.id, p.no, p.at, p.by, p.item, i.name, i.unit, i.cur, p.qty, p.reverse, p.parts, p.cost, p.note, p.voided, w.name AS wh
@@ -206,6 +221,7 @@ pub fn productions(s: &Store) -> R<Vec<Value>> {
     .map(|v| v.into_iter().map(bools(&["reverse", "voided"])).collect())
 }
 
+/// Transfers between warehouses, newest first.
 pub fn transfers(s: &Store) -> R<Vec<Value>> {
     s.rows(
         "SELECT t.id, t.no, t.at, t.by, a.name AS src, b.name AS dst, t.lines, t.note, t.voided
@@ -217,6 +233,8 @@ pub fn transfers(s: &Store) -> R<Vec<Value>> {
 
 // ---------- الخزينة ----------
 
+/// Vouchers of a period. `id`: one voucher.
+///
 /// السندات (قبض، دفع، مصروف، تحويل، قيود، شيكات...) في فترة. id = سند واحد للطباعة
 pub fn vouchers(s: &Store, id: Option<&str>, from: i64, to: i64, q: &str, who: Option<&str>) -> R<Vec<Value>> {
     let rows = s.rows(
@@ -235,6 +253,7 @@ pub fn vouchers(s: &Store, id: Option<&str>, from: i64, to: i64, q: &str, who: O
     Ok(rows.into_iter().map(bools(&["voided"])).filter(|r| matches(q, r, &["no", "party_name", "memo", "by", "box", "account"])).collect())
 }
 
+/// Cheques, all or with one status.
 pub fn checks(s: &Store, status: &str) -> R<Vec<Value>> {
     s.rows(
         "SELECT k.*, c.name AS party_name, c.phone AS phone, e.name AS to_name FROM checks k LEFT JOIN customers c ON c.id=k.party LEFT JOIN customers e ON e.id=k.to_party
@@ -244,6 +263,8 @@ pub fn checks(s: &Store, status: &str) -> R<Vec<Value>> {
     .map(|v| v.into_iter().map(bools(&["incoming"])).collect())
 }
 
+/// Cash movement in a person's drawer between two times; banks are left out.
+///
 /// حركة النقد في صناديق البيع لصاحب الوردية بين وقتين (البنوك لا تدخل الدرج)
 pub fn drawer(s: &Store, who: &str, from: i64, to: i64) -> R<Vec<Value>> {
     s.rows(
@@ -276,6 +297,7 @@ fn shift_report(s: &Store, mut x: Value) -> R<Value> {
     Ok(x)
 }
 
+/// Shifts, of everyone or of one person.
 pub fn shifts(s: &Store, who: Option<&str>, open_only: bool) -> R<Vec<Value>> {
     s.rows(
         "SELECT * FROM shifts WHERE (?1 IS NULL OR who=?1) AND (?2=0 OR closed IS NULL) ORDER BY opened DESC LIMIT 200",
@@ -288,6 +310,8 @@ pub fn shifts(s: &Store, who: Option<&str>, open_only: bool) -> R<Vec<Value>> {
 
 // ---------- الأداء والتنبيهات ----------
 
+/// Sales representatives: net sales, collections and commission.
+///
 /// أداء المندوبين: صافي مبيعات كل منهم (بلا الضريبة، وبعد المرتجعات)، وما قبضه، وعمولته
 pub fn reps(s: &Store, from: i64, to: i64, only: Option<&str>) -> R<Vec<Value>> {
     let mut out = vec![];
@@ -325,6 +349,8 @@ pub fn reps(s: &Store, from: i64, to: i64, only: Option<&str>) -> R<Vec<Value>> 
     Ok(out)
 }
 
+/// Everything recorded in a period, with cash in and out.
+///
 /// حركة يوم أو فترة: كل ما سُجّل (لموظف واحد أو للجميع) مع ما دخل الصندوق وما خرج منه
 pub fn daily(s: &Store, from: i64, to: i64, who: Option<&str>) -> R<Value> {
     let rows: Vec<Value> = s
@@ -362,6 +388,8 @@ fn over_limits(s: &Store) -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// Alerts: low stock, expiry within 30 days, installments and cheques within 7 days, and passed debt limits.
+///
 /// مركز التنبيهات: نواقص، صلاحية خلال 30 يوماً، أقساط وشيكات خلال 7 أيام، وتجاوز السقف
 pub fn alerts(s: &Store, now: i64) -> R<Value> {
     let until = reports::day_start(now) + 8 * DAY - 1;
@@ -374,6 +402,8 @@ pub fn alerts(s: &Store, now: i64) -> R<Value> {
     Ok(json!({"count": count, "low": low, "expiring": expiring, "installments": due, "checks": checks, "limits": limits}))
 }
 
+/// Customers with a late installment, or a debt older than `days`.
+///
 /// زبائن تأخروا: قسط فات موعده، أو دين أقدم من `days` يوماً
 pub fn overdue(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
     let mut out: Vec<Value> = vec![];
@@ -409,6 +439,7 @@ pub fn overdue(s: &Store, days: i64, now: i64) -> R<Vec<Value>> {
 
 // ---------- لوحة البداية ----------
 
+/// Figures of the manager's home page.
 pub fn dashboard(s: &Store, now: i64, from: i64) -> R<Value> {
     let today = reports::day_start(now);
     let month = reports::month_start(now);
@@ -464,6 +495,8 @@ pub fn dashboard(s: &Store, now: i64, from: i64) -> R<Value> {
     }))
 }
 
+/// An employee's home page: their own work only.
+///
 /// ما يراه الموظف في البداية: عمله هو
 pub fn my_day(s: &Store, who: &str, staff: Option<&str>, now: i64) -> R<Value> {
     let (today, month) = (reports::day_start(now), reports::month_start(now));

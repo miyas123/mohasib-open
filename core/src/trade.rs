@@ -1,3 +1,5 @@
+//! Invoices: sales, purchases, returns and quotes.
+//!
 //! الفواتير: البيع والشراء والمرتجعات وعروض الأسعار.
 //! الواجهة ترسل السلة كما كتبها المستخدم، وكل الحساب (الشرائح، الخصم، الضريبة، التحويل بسعر الصرف) هنا وحده:
 //! `sale_calc` تعيد الأرقام للعرض، والحفظ يستخدم الدالة نفسها، فلا يختلف المعروض عن المحفوظ.
@@ -11,6 +13,8 @@ use crate::reports;
 use crate::store::{Store, R};
 use crate::views;
 
+/// Start of the debt-limit message. The interface asks the manager, then sends the request again with `force`.
+///
 /// رسالة تجاوز السقف تبدأ بهذا: الواجهة تعرضها على المدير كسؤال وتعيد الطلب مع force
 pub const LIMIT: &str = "سقف الدين";
 
@@ -44,6 +48,8 @@ fn parse_disc(text: &str, base: i64) -> R<i64> {
     }
 }
 
+/// Unit price for a customer's tier: 1 retail, 2 semi-wholesale, 3 wholesale. A missing price falls back to the tier above it.
+///
 /// سعر الوحدة حسب شريحة الزبون: الجملة ثم نصف الجملة ثم المفرّق
 pub fn tier_price(item: &Value, tier: i64, pack: bool) -> i64 {
     let n = |k: &str| item[k].as_i64().unwrap_or(0);
@@ -275,6 +281,8 @@ fn cart(st: &Store, cx: &Cx, a: &Value, buy: bool) -> R<Cart> {
 }
 
 impl App {
+    /// Calculates a cart without recording it.
+    ///
     /// أرقام السلة للعرض قبل الحفظ
     pub(crate) fn sale_calc(&self, st: &Store, cx: &Cx, a: &Value) -> R<Value> {
         let buy = a["buy"].as_bool().unwrap_or(false);
@@ -300,6 +308,8 @@ impl App {
         }))
     }
 
+    /// Records a sale, or a purchase with `buy`, or replaces an earlier one.
+    ///
     /// فاتورة بيع أو شراء (buy)، جديدة أو معدَّلة (replaces)
     pub(crate) fn trade(&self, st: &Store, cx: &Cx, a: &Value, buy: bool) -> R<Value> {
         let key = if buy { "vendor" } else { "customer" };
@@ -379,6 +389,8 @@ impl App {
         })
     }
 
+    /// Records a return without an original invoice.
+    ///
     /// مرتجع بلا فاتورة أصلية (sale: من زبون، وإلا إلى مورد)
     pub(crate) fn free_return(&self, st: &Store, cx: &Cx, a: &Value) -> R<Value> {
         let sale = a["sale"].as_bool().unwrap_or(true);
@@ -391,6 +403,8 @@ impl App {
         self.doc_get(st, cx, "return", &id)
     }
 
+    /// Records a return from a sale or a purchase.
+    ///
     /// مرتجع من فاتورة: حتى الكمية المتبقية من كل سطر
     pub(crate) fn linked_return(&self, st: &Store, cx: &Cx, a: &Value, sale: bool) -> R<Value> {
         let doc = s(a, "id");
@@ -426,6 +440,8 @@ impl App {
         })
     }
 
+    /// Records a quote or a purchase order.
+    ///
     /// عرض سعر أو أمر شراء (order)، جديد أو معدَّل
     pub(crate) fn quote_save(&self, st: &Store, cx: &Cx, a: &Value) -> R<Value> {
         let order = a["order"].as_bool().unwrap_or(false);
@@ -446,6 +462,8 @@ impl App {
         self.doc_get(st, cx, "quote", &id)
     }
 
+    /// One document with everything needed to show or print it.
+    ///
     /// مستند كامل للعرض والطباعة
     pub(crate) fn doc_get(&self, st: &Store, cx: &Cx, kind: &str, id: &str) -> R<Value> {
         let mut d = match kind {
@@ -482,6 +500,8 @@ impl App {
         Ok(d)
     }
 
+    /// Finds an item by barcode, internal code or scale barcode.
+    ///
     /// قراءة باركود: صنف، أو عبوته، أو باركود ميزان (20–29: خمسة أرقام للرمز ثم خمسة للوزن بالغرام)
     pub(crate) fn scan(&self, st: &Store, code: &str) -> R<Value> {
         let code = crate::money::normalize(code.trim());

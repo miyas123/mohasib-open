@@ -1,5 +1,9 @@
+//! Exact numbers: amounts × 100, quantities × 1000, stored and calculated as integers.
+//!
 //! الأرقام: المبالغ تُخزَّن بأصغر وحدة (×100) والكميات بالألف (×1000) كأعداد صحيحة، فلا أخطاء تقريب.
 
+/// Turns Arabic and Persian digits and separators into one form.
+///
 /// يحوّل الأرقام العربية والفارسية والفواصل العربية إلى صيغة واحدة.
 pub fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -16,10 +20,15 @@ pub fn normalize(s: &str) -> String {
     out
 }
 
+/// Largest number accepted in an operation, in its stored unit.
+///
 /// أكبر رقم يُقبل في عملية، بوحدة تخزينه: 10 تريليون ليرة، أو ألف مليار قطعة
 pub const MAX: i64 = 1_000_000_000_000_000;
+/// Error text for a number above [`MAX`].
 pub const TOO_BIG: &str = "الرقم كبير جداً. راجع الكميات والأسعار";
 
+/// Reads a decimal with a fixed number of places: `parse_fixed("12.5", 2)` is 1250.
+///
 /// يقرأ عدداً عشرياً بعدد منازل ثابت: parse_fixed("12.5", 2) = 1250.
 pub fn parse_fixed(input: &str, places: u32) -> Result<i64, String> {
     let s = normalize(input.trim());
@@ -57,21 +66,29 @@ pub fn parse_fixed(input: &str, places: u32) -> Result<i64, String> {
     Ok(if neg { -(v as i64) } else { v as i64 })
 }
 
+/// Reads an amount × 100.
+///
 /// مبلغ بوحدة القرش (منزلتان).
 pub fn parse_amount(s: &str) -> Result<i64, String> {
     parse_fixed(s, 2)
 }
 
+/// Reads a quantity × 1000.
+///
 /// كمية بثلاث منازل (كيلو، متر...).
 pub fn parse_qty(s: &str) -> Result<i64, String> {
     parse_fixed(s, 3)
 }
 
+/// Value of a quantity (× 1000) at a precise unit cost (× 100,000), rounded.
+///
 /// قيمة كمية (×1000) بتكلفة وحدة مضاعفة الدقة (×100000)، مقرّبة لأقرب وحدة
 pub fn value_m(qty_milli: i64, cost_m: i64) -> i64 {
     div_round(qty_milli as i128 * cost_m as i128, 1_000_000)
 }
 
+/// Division rounded to the nearest whole number, half away from zero.
+///
 /// قسمة مقرّبة لأقرب عدد صحيح (النصف بعيداً عن الصفر). ما فوق 10^18 يقف عندها ولا يلتف إلى رقم خاطئ:
 /// لا يصل إليها إلا عملية قديمة سُجّلت قبل حدّ MAX، ويبقى مجموع عدة منها ضمن i64.
 pub fn div_round(a: i128, b: i128) -> i64 {
@@ -82,11 +99,15 @@ pub fn div_round(a: i128, b: i128) -> i64 {
     (if a >= 0 { (a + b / 2) / b } else { (a - b / 2) / b }).clamp(-1_000_000_000_000_000_000, 1_000_000_000_000_000_000) as i64
 }
 
+/// a × b ÷ c, rounded, without overflow in between.
+///
 /// a × b ÷ c مقرّبة
 pub fn mul_div(a: i64, b: i64, c: i64) -> i64 {
     div_round(a as i128 * b as i128, c as i128)
 }
 
+/// Text for searching: letter forms, marks and digits are made equal.
+///
 /// نص البحث: بلا تشكيل ولا تطويل، وأشكال الألف والياء والتاء والهمزة واحدة، والأرقام لاتينية
 pub fn fold(s: &str) -> String {
     s.chars()
@@ -107,6 +128,8 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
+/// Quantity (× 1000) × price (× 100), rounded.
+///
 /// قيمة سطر: الكمية (×1000) × السعر (×100) ÷ 1000، مقرّبة لأقرب وحدة.
 pub fn line_total(qty_milli: i64, price: i64) -> i64 {
     div_round(qty_milli as i128 * price as i128, 1000)

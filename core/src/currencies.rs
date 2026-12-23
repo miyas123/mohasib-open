@@ -1,7 +1,10 @@
+//! World currencies: ISO code, Arabic name and symbol.
+//!
 //! عملات العالم: الرمز الدولي، الاسم بالعربية، والرمز المختصر. الأقرب استعمالاً في المنطقة أولاً.
 
 use crate::ops::Cur;
 
+/// Code, Arabic name and symbol of each currency.
 #[rustfmt::skip]
 pub const ALL: &[(&str, &str, &str)] = &[
     ("SYP", "ليرة سورية", "ل.س"), ("USD", "دولار", "$"), ("EUR", "يورو", "€"), ("TRY", "ليرة تركية", "₺"),
@@ -49,11 +52,15 @@ fn find(c: Cur) -> Option<&'static (&'static str, &'static str, &'static str)> {
     ALL.iter().find(|x| x.0 == c.code())
 }
 
+/// Arabic name of a currency, or its code when it is not in the table.
+///
 /// اسم العملة بالعربية (رمزها إن لم تكن في الجدول)
 pub fn name(c: Cur) -> String {
     find(c).map(|x| x.1.to_string()).unwrap_or_else(|| c.code().to_string())
 }
 
+/// How the currency is written after an amount in Arabic text.
+///
 /// كما يُكتب بعد المبلغ في نص عربي
 pub fn unit(c: Cur) -> String {
     if c == Cur::SYP { "ل.س".into() } else { name(c) }

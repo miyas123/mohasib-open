@@ -1,3 +1,6 @@
+//! What the manager's device does by itself every minute: currency rates, and the daily copy in a folder of the device (Windows).
+//! The network and files run while the database is unlocked.
+//!
 //! ما يعمل وحده على جهاز المدير كل دقيقة: أسعار العملات، والنسخة اليومية في مجلد هذا الجهاز (ويندوز).
 //!
 //! **أسعار العملات:** سعر كل عملة مقابل الدولار من ملف عام مفتوح يتحدّث كل يوم (fawazahmed0/currency-api، ترخيص CC0، بلا مفتاح ولا حساب).
@@ -30,10 +33,16 @@ const LOCAL_KEEP: usize = 14;
 /// الدورة التلقائية تستيقظ كل دقيقة (وفور أي تغيير)
 pub(crate) const TICK: Duration = Duration::from_secs(60);
 
+/// Settings of the background work.
 pub struct Config {
+    /// Where rates are downloaded from, tried in order.
     pub fx_urls: Vec<String>,
+    /// Folder of the daily copy; `None` turns it off.
+    ///
     /// مجلد النسخة اليومية على هذا الجهاز (ويندوز)
     pub backup_dir: Option<std::path::PathBuf>,
+    /// Runs the work on a timer. Tests turn it off.
+    ///
     /// تشغيل الدورة التلقائية في الخلفية (الاختبارات تطفئها لتتحكم بالتوقيت)
     pub auto: bool,
 }
@@ -54,6 +63,7 @@ struct State {
     local_error: Option<String>,
 }
 
+/// The background work and its state.
 pub struct Auto {
     pub cfg: Config,
     state: Mutex<State>,
@@ -64,6 +74,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Auto {
+    /// Prepares the work; `App` runs it.
     pub fn new(cfg: Config) -> Arc<Auto> {
         Arc::new(Auto { cfg, state: Mutex::new(State::default()) })
     }
@@ -78,6 +89,8 @@ impl Auto {
         })
     }
 
+    /// Downloads the rates of all currencies, and records the new rate of those the shop set to follow the internet.
+    ///
     /// يجلب سعر كل العملات ويحدّث المربوط منها بالدولار
     pub fn update_fx(&self, store: &Mutex<Store>) -> R<()> {
         lock(&self.state).fx_tried = now_ms();
@@ -103,6 +116,8 @@ impl Auto {
         apply_fx(&s)
     }
 
+    /// Writes today's copy: every two hours when something changed, or now with `force`.
+    ///
     /// نسخة اليوم في مجلد هذا الجهاز: كل ساعتين إن تغيّر شيء، أو الآن (`force`)
     pub fn local_backup(&self, store: &Mutex<Store>, force: bool) -> R<()> {
         let Some(dir) = &self.cfg.backup_dir else { return Ok(()) };
@@ -171,6 +186,8 @@ fn write_daily(dir: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The last rates downloaded, for all currencies.
+///
 /// آخر أسعار وصلت من الإنترنت لكل العملات
 pub fn live_rates(s: &Store) -> Rates {
     s.meta("fx").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()

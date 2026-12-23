@@ -1,3 +1,5 @@
+//! Encryption of messages between devices (XChaCha20-Poly1305): without the key, a message can be neither read nor forged.
+//!
 //! تشفير الرسائل بين جهاز المدير والموظف (XChaCha20-Poly1305).
 //! من لا يملك المفتاح لا يقرأ ولا يزوّر.
 
@@ -9,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ops::random_bytes;
 
+/// An encrypted message: `d` is the sender's device id in the clear, `n` the nonce and `c` the content, both in base64.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Wire {
     /// معرّف الجهاز المرسِل (غير مشفّر، لمعرفة المفتاح)
@@ -17,6 +20,7 @@ pub struct Wire {
     pub c: String,
 }
 
+/// A new random 32-byte key in base64.
 pub fn new_key() -> String {
     B64.encode(random_bytes::<32>())
 }
@@ -29,6 +33,7 @@ fn cipher(key_b64: &str) -> Result<XChaCha20Poly1305, String> {
     Ok(XChaCha20Poly1305::new_from_slice(&key).map_err(|_| "مفتاح غير صالح")?)
 }
 
+/// Encrypts a message and returns it as [`Wire`] JSON.
 pub fn seal(key_b64: &str, device: &str, plain: &[u8]) -> Result<String, String> {
     let c = cipher(key_b64)?;
     let nonce = random_bytes::<24>();
@@ -37,6 +42,7 @@ pub fn seal(key_b64: &str, device: &str, plain: &[u8]) -> Result<String, String>
     Ok(serde_json::to_string(&w).unwrap())
 }
 
+/// Decrypts a message. Fails when the key is wrong or the message was changed.
 pub fn open(key_b64: &str, w: &Wire) -> Result<Vec<u8>, String> {
     let c = cipher(key_b64)?;
     let nonce = B64.decode(&w.n).map_err(|_| "رسالة تالفة")?;
@@ -47,6 +53,8 @@ pub fn open(key_b64: &str, w: &Wire) -> Result<Vec<u8>, String> {
     c.decrypt(XNonce::from_slice(&nonce), ct.as_ref()).map_err(|_| "مفتاح خاطئ أو رسالة معدّلة".into())
 }
 
+/// Encrypts bytes with a 32-byte key: the nonce, then the content.
+///
 /// تشفير ملف بمفتاح 32 بايت: الرقم العشوائي ثم المحتوى
 pub fn seal_raw(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let nonce = random_bytes::<24>();
@@ -55,6 +63,7 @@ pub fn seal_raw(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Decrypts what [`seal_raw`] made.
 pub fn open_raw(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
     let (nonce, ct) = data.split_at_checked(24).ok_or("ملف تالف")?;
     XChaCha20Poly1305::new(key.into()).decrypt(XNonce::from_slice(nonce), ct).map_err(|_| "مفتاح خاطئ أو ملف معدّل".into())

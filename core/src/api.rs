@@ -1,3 +1,6 @@
+//! Every command of the application. The interface, tests and other programs call [`App::call`] with a command name and JSON.
+//! Each command is described in `docs/API.md`.
+//!
 //! أوامر الواجهة: كل ما تطلبه الشاشات يمر من هنا (call("اسم_الأمر", {...})).
 
 use std::path::Path;
@@ -21,10 +24,13 @@ use crate::views;
 
 type R<T> = Result<T, String>;
 
+/// Version of the core, from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// مزامنة تلقائية كل 20 ثانية على جهاز الموظف
 const SYNC_EVERY: Duration = Duration::from_secs(20);
 
+/// Commands that change nothing, so they do not trigger a sync.
+///
 /// أوامر لا تغيّر شيئاً (لا تستدعي مزامنة)
 const READ_ONLY: &[&str] = &[
     "status", "users", "login", "logout", "items", "item_get", "item_card", "categories", "scan", "barcode_new", "customers", "customer", "sale_calc", "sales", "sale_get",
@@ -53,8 +59,11 @@ struct Login {
     failed_at: i64,
 }
 
+/// The application: the store, who is signed in, and the background services. Open one per data folder and share it through [`Arc`].
 pub struct App {
+    /// The database. Lock it only for a short time: every command needs it.
     pub store: Arc<Mutex<Store>>,
+    /// Background work of the manager's device.
     pub auto: Arc<Auto>,
     port_pref: u16,
     server_port: Mutex<Option<u16>>,
@@ -67,6 +76,7 @@ pub struct App {
     login: Mutex<Login>,
 }
 
+/// Argument `k` as trimmed text; numbers become text, and anything else is empty.
 pub(crate) fn s(args: &Value, k: &str) -> String {
     match &args[k] {
         Value::String(v) => v.trim().to_string(),
@@ -75,23 +85,29 @@ pub(crate) fn s(args: &Value, k: &str) -> String {
     }
 }
 
+/// Like [`s`], but `None` when empty.
 pub(crate) fn opt(args: &Value, k: &str) -> Option<String> {
     let v = s(args, k);
     if v.is_empty() { None } else { Some(v) }
 }
 
 impl App {
+    /// Opens (or creates) the database in `dir`, without the timed background work: for tests and embedding.
+    /// `port_pref` is the first TCP port to try for the sync service of a manager's device.
+    ///
     /// للاختبارات: بلا دورة تلقائية. البرنامج نفسه يستخدم `open_with`.
     pub fn open(dir: &Path, port_pref: u16) -> R<Arc<App>> {
         Self::open_with(dir, port_pref, auto::Config { auto: false, ..Default::default() })
     }
 
+    /// Like [`App::open`], with background work as set in `cfg`: currency rates and the daily copy.
     pub fn open_with(dir: &Path, port_pref: u16, cfg: auto::Config) -> R<Arc<App>> {
         std::fs::create_dir_all(dir).map_err(|e| format!("تعذر إنشاء مجلد البيانات: {e}"))?;
         let store = Store::open(&dir.join("mohasib.db"))?;
         Ok(Self::with_store(store, port_pref, cfg))
     }
 
+    /// Builds the application on a store that is already open, and starts its services.
     pub fn with_store(store: Store, port_pref: u16, cfg: auto::Config) -> Arc<App> {
         let session = if store.role() == Some(Role::Employee) { store.meta("session") } else { None };
         let app = Arc::new(App {
@@ -199,6 +215,8 @@ impl App {
     }
 }
 
+/// The permission a command needs: `Some("")` for any user, `None` for the manager only. A new command that employees may use is added here.
+///
 /// الصلاحية التي يحتاجها الأمر: Some("") = كل مستخدم، None = المدير وحده.
 /// والعملية نفسها تُفحص ثانيةً عند تسجيلها (Cx::record_at) وعند وصولها إلى المدير (sync.rs).
 fn perm_of(cmd: &str) -> Option<&'static str> {
@@ -268,9 +286,13 @@ fn relink(st: &Store, cx: &Cx, party: &str, to: Cur) -> R<()> {
 }
 
 const MANAGER_ONLY: &str = "هذا الإجراء من جهاز المدير فقط";
+/// Start of the message for negative stock. The interface asks the user, then sends the request again with `force`.
+///
 /// رسالة تبدأ بهذا: الواجهة تسأل إن كان يريد المتابعة، ثم تعيد الطلب مع force
 pub(crate) const NEGATIVE: &str = "سيصبح المخزون سالباً";
 
+/// Who runs the command, the document date they chose, and whether they confirmed the warnings.
+///
 /// من ينفّذ الأمر، والتاريخ الذي اختاره للمستند
 pub(crate) struct Cx {
     pub user: User,
@@ -280,6 +302,8 @@ pub(crate) struct Cx {
 }
 
 impl Cx {
+    /// Reads the `date` and `force` arguments. Only the manager can choose a date, and not a future one.
+    ///
     /// تاريخ المستند يختاره المدير: تاريخ اليوم أو قبله (بساعة الآن)
     pub fn new(user: User, a: &Value) -> R<Cx> {
         let at = match opt(a, "date") {
@@ -297,11 +321,14 @@ impl Cx {
         Ok(Cx { user, at, force: a["force"].as_bool().unwrap_or(false) })
     }
 
+    /// Checks an operation, records it and returns its id. Every command that changes something ends here.
+    ///
     /// تسجيل عملية بعد فحصها
     pub fn record(&self, st: &Store, op: Op) -> R<String> {
         self.record_at(st, op, self.at)
     }
 
+    /// Like [`Cx::record`], with an explicit document date.
     pub fn record_at(&self, st: &Store, op: Op, at: Option<i64>) -> R<String> {
         validate(&op)?;
         if !self.user.manager {
@@ -338,11 +365,15 @@ impl Cx {
         }
     }
 
+    /// Author of the operations: the signed-in staff member, otherwise the device.
+    ///
     /// صاحب العمليات: الموظف الداخل، وإلا الجهاز
     pub fn who(&self, st: &Store) -> String {
         self.user.staff.as_ref().map(|s| s.0.clone()).unwrap_or_else(|| st.device_id())
     }
 
+    /// Checks that a document can be voided or edited, and returns it. `force` skips the stock check.
+    ///
     /// يفحص أن المستند يقبل الإلغاء (أو التعديل) ويعيده. `force`: لا يفحص المخزون
     pub fn can_void(&self, st: &Store, id: &str, force: bool) -> R<Envelope> {
         let env = st.op(id)?.ok_or("العملية غير موجودة")?;
@@ -381,6 +412,8 @@ impl Cx {
         Ok(env)
     }
 
+    /// The cash box to use: the one in the arguments, then the user's own box if it takes this currency, otherwise `None` for the default box.
+    ///
     /// الصندوق المختار، وإلا صندوق المستخدم إن كان بهذه العملة، وإلا (فارغ) صندوق العملة
     pub fn cash(&self, st: &Store, a: &Value, cur: Cur) -> R<Option<String>> {
         if let Some(b) = opt(a, "cash") {
@@ -389,6 +422,7 @@ impl Cx {
         Ok(Some(self.user.cash.clone()).filter(|c| !c.is_empty()).and_then(|b| box_for(st, &b, cur).ok()))
     }
 
+    /// The warehouse to use: the one in the arguments, then the user's own, otherwise `None` for the main one.
     pub fn wh(&self, st: &Store, a: &Value) -> R<Option<String>> {
         match opt(a, "wh").or_else(|| Some(self.user.wh.clone()).filter(|w| !w.is_empty())) {
             None => Ok(None),
@@ -449,6 +483,11 @@ pub(crate) fn ean13(first12: &str) -> String {
 }
 
 impl App {
+    /// Runs a command and returns its JSON reply.
+    ///
+    /// This is the only entry point: it checks who is signed in and what they may do, records the operation,
+    /// and starts a sync in the background. The error is Arabic text to show to the user.
+    /// Commands, fields, permissions and examples are in `docs/API.md`.
     pub fn call(self: &Arc<Self>, cmd: &str, args: Value) -> R<Value> {
         let out = self.call_inner(cmd, &args)?;
         // بعد أي تغيير: مزامنة فورية في الخلفية (الموظف مع المدير)
@@ -657,6 +696,8 @@ impl App {
         Ok(())
     }
 
+    /// The commands that work on the database only. A new command usually goes here.
+    ///
     /// بقية الأوامر: كلها على قاعدة البيانات وحدها
     pub(crate) fn run(&self, st: &Store, cx: &Cx, cmd: &str, a: &Value) -> R<Value> {
         let ok = |id: String| Ok(json!({"id": id}));

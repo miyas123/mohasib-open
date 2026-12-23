@@ -1,3 +1,5 @@
+//! Local storage: an append-only log of operations (`ops`) in SQLite, and the state built from it.
+//!
 //! قاعدة البيانات (SQLite): سجل العمليات + الحالة المبنية منه.
 //! الحالة (الجداول بعد STATE) تُحذف وتُعاد من السجل عند تغيّر قواعدها، فلا ترحيل للبيانات.
 
@@ -7,6 +9,8 @@ use serde_json::{json, Value};
 use crate::chart;
 use crate::ops::{now_ms, Cur, Envelope, Op, Rates, Sums};
 
+/// Version of the state tables and posting rules. Raise it when either changes: the state is then rebuilt from the log on the next start.
+///
 /// يُرفع عند تغيير طريقة بناء الحالة: يُعاد البناء من السجل تلقائياً
 pub const STATE_VERSION: &str = "7";
 
@@ -111,6 +115,8 @@ CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE entries(id TEXT PRIMARY KEY);
 "#;
 
+/// Columns of an item as the interface receives them.
+///
 /// أعمدة الصنف كما تصل الواجهة (التكلفة لعين المدير وحده: تحذفها api.rs لغيره)
 pub const ITEM_COLS: &str = "id,name,unit,cur,price,qty,(cost_m+500)/1000 AS cost,cost_m,barcode,min_qty,archived,last_sale,code,category,pack_unit,pack_factor,pack_barcode,pack_price,price2,price3,expiry,shelf,specs";
 
@@ -145,27 +151,33 @@ fn sum_functions(conn: &Connection) -> rusqlite::Result<()> {
     conn.create_aggregate_function("sums_add", 2, flags, Add(true))
 }
 
+/// What this device is. The manager's device holds the reference log; employee devices sync with it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
     Manager,
     Employee,
 }
 
+/// The database of one device. Reading goes through queries; writing goes through [`Store::record`] so that it enters the log.
 pub struct Store {
     pub conn: Connection,
 }
 
+/// Result with an error text for the user.
 pub type R<T> = Result<T, String>;
 
+/// Turns a database error into text for the user.
 pub fn e<E: std::fmt::Display>(err: E) -> String {
     format!("خطأ في قاعدة البيانات: {err}")
 }
 
 impl Store {
+    /// Opens or creates the database file, and rebuilds the state if [`STATE_VERSION`] changed.
     pub fn open(path: &std::path::Path) -> R<Store> {
         Self::init(Connection::open(path).map_err(e)?)
     }
 
+    /// A database in memory, for tests.
     pub fn open_memory() -> R<Store> {
         Self::init(Connection::open_in_memory().map_err(e)?)
     }
@@ -202,10 +214,12 @@ impl Store {
     }
 
     // ---------- meta ----------
+    /// A value that belongs to this device only (role, keys, sync position). It is neither in the log nor synced.
     pub fn meta(&self, k: &str) -> Option<String> {
         self.conn.query_row("SELECT v FROM meta WHERE k=?1", [k], |r| r.get(0)).optional().ok().flatten()
     }
 
+    /// Saves a device value.
     pub fn set_meta(&self, k: &str, v: &str) -> R<()> {
         self.conn
             .execute("INSERT INTO meta(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v", params![k, v])
@@ -213,11 +227,13 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes a device value.
     pub fn del_meta(&self, k: &str) -> R<()> {
         self.conn.execute("DELETE FROM meta WHERE k=?1", [k]).map_err(e)?;
         Ok(())
     }
 
+    /// Role of this device, or `None` before setup.
     pub fn role(&self) -> Option<Role> {
         match self.meta("role").as_deref() {
             Some("manager") => Some(Role::Manager),
@@ -226,27 +242,34 @@ impl Store {
         }
     }
 
+    /// Id of this device.
     pub fn device_id(&self) -> String {
         self.meta("device_id").unwrap_or_default()
     }
 
+    /// Name of this device, shown as the author of its operations.
     pub fn device_name(&self) -> String {
         self.meta("device_name").unwrap_or_default()
     }
 
+    /// A shop setting. Settings come from operations, so all devices share them.
     pub fn setting(&self, k: &str) -> Option<String> {
         self.conn.query_row("SELECT v FROM settings WHERE k=?1", [k], |r| r.get(0)).optional().ok().flatten()
     }
 
+    /// Writes a setting to the state. Only applying an operation may call it: a direct call is lost at the next rebuild.
     pub fn set_setting(&self, k: &str, v: &str) -> R<()> {
         self.conn.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?1,?2)", params![k, v]).map_err(e)?;
         Ok(())
     }
 
+    /// Syrian pounds for one dollar × 100, or 0 when not set.
     pub fn rate(&self) -> i64 {
         self.setting("rate").and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
+    /// Rates of the shop's currencies against the dollar.
+    ///
     /// أسعار عملات المحل مقابل الدولار
     pub fn rates(&self) -> R<Rates> {
         let mut r = Rates::syp(self.rate());
@@ -263,19 +286,25 @@ impl Store {
         self.conn.query_row("SELECT COALESCE(MAX(lseq),0)+1 FROM ops", [], |r| r.get(0)).map_err(e)
     }
 
+    /// Last sequence number given by the manager's device.
     pub fn max_cseq(&self) -> R<i64> {
         self.conn.query_row("SELECT COALESCE(MAX(cseq),0) FROM ops", [], |r| r.get(0)).map_err(e)
     }
 
+    /// Whether the log already has this operation.
     pub fn has_op(&self, id: &str) -> R<bool> {
         Ok(self.conn.query_row("SELECT 1 FROM ops WHERE id=?1", [id], |_| Ok(())).optional().map_err(e)?.is_some())
     }
 
+    /// Records a new operation of this device and applies it at once. It does not check permissions; commands do that.
+    ///
     /// عملية جديدة من هذا الجهاز: تُسجَّل وتُطبَّق فوراً.
     pub fn record(&self, op: Op) -> R<Envelope> {
         self.record_at(op, None, None)
     }
 
+    /// Like [`Store::record`]. `at` is the document date when the manager chose one; `staff` is the id and name of the signed-in staff member.
+    ///
     /// `at`: تاريخ المستند إن اختاره المدير. `staff`: (معرّف، اسم) الموظف الداخل برمزه.
     pub fn record_at(&self, op: Op, at: Option<i64>, staff: Option<(String, String)>) -> R<Envelope> {
         let now = now_ms();
@@ -290,6 +319,7 @@ impl Store {
         Ok(env)
     }
 
+    /// Adds an operation to the log without applying it. `canonical`: the manager's device gives it the next sequence number.
     pub fn insert(&self, env: &Envelope, canonical: bool) -> R<()> {
         let body = serde_json::to_string(env).map_err(e)?;
         let lseq = self.next_lseq()?;
@@ -300,6 +330,7 @@ impl Store {
         Ok(())
     }
 
+    /// Adds an operation that came from the manager, or only numbers it when it started on this device.
     pub fn insert_from_manager(&self, cseq: i64, env: &Envelope) -> R<()> {
         let n = self.conn.execute("UPDATE ops SET cseq=?1 WHERE id=?2", params![cseq, env.id]).map_err(e)?;
         if n == 0 {
@@ -322,14 +353,17 @@ impl Store {
         Ok(out)
     }
 
+    /// Operations the manager has not received yet, oldest first.
     pub fn pending(&self) -> R<Vec<Envelope>> {
         self.envs("SELECT body FROM ops WHERE cseq IS NULL ORDER BY lseq", [])
     }
 
+    /// Number of operations the manager has not received yet.
     pub fn pending_count(&self) -> i64 {
         self.conn.query_row("SELECT COUNT(*) FROM ops WHERE cseq IS NULL", [], |r| r.get(0)).unwrap_or(0)
     }
 
+    /// Up to `limit` operations after sequence number `since`, with their numbers.
     pub fn ops_after(&self, since: i64, limit: i64) -> R<Vec<(i64, Envelope)>> {
         let mut st = self.conn.prepare("SELECT cseq, body FROM ops WHERE cseq > ?1 ORDER BY cseq LIMIT ?2").map_err(e)?;
         let rows = st.query_map(params![since, limit], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(e)?;
@@ -341,14 +375,17 @@ impl Store {
         Ok(out)
     }
 
+    /// The whole log in the order it is applied: numbered operations, then pending ones.
     pub fn all_ops(&self) -> R<Vec<Envelope>> {
         self.envs("SELECT body FROM ops ORDER BY cseq IS NULL, cseq, lseq", [])
     }
 
+    /// One operation from the log.
     pub fn op(&self, id: &str) -> R<Option<Envelope>> {
         Ok(self.envs("SELECT body FROM ops WHERE id=?1", [id])?.into_iter().next())
     }
 
+    /// The content of one operation, without who recorded it and when.
     pub fn op_kind(&self, id: &str) -> R<Option<Op>> {
         Ok(self.op(id)?.map(|e| e.op))
     }
@@ -360,6 +397,8 @@ impl Store {
         Ok(())
     }
 
+    /// Drops the state and builds it again from the log. The result must equal the state before it.
+    ///
     /// يعيد بناء الحالة كلها من السجل.
     pub fn rebuild(&self) -> R<()> {
         self.reset_state()?;
@@ -367,11 +406,14 @@ impl Store {
         self.del_meta("stale")
     }
 
+    /// Whether the log holds operations that have not entered the state yet, after a sync that stopped between pages.
+    ///
     /// في السجل عمليات لم تدخل الحالة بعد (وصلت صفحة من عدة صفحات): تُبنى قبل أي قراءة
     pub fn is_stale(&self) -> bool {
         self.meta("stale").is_some()
     }
 
+    /// Runs `f` in one transaction: everything is saved, or nothing when it returns an error. Inside another transaction it joins it.
     pub fn tx<T>(&self, f: impl FnOnce(&Store) -> R<T>) -> R<T> {
         let nested = !self.conn.is_autocommit();
         if nested {
@@ -391,6 +433,7 @@ impl Store {
     }
 
     // ---------- استعلامات عامة ----------
+    /// Runs a query and returns each row as a JSON object. Columns that hold JSON are parsed.
     pub fn rows(&self, sql: &str, p: impl rusqlite::Params) -> R<Vec<Value>> {
         let mut st = self.conn.prepare(sql).map_err(e)?;
         let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
@@ -416,23 +459,29 @@ impl Store {
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
 
+    /// First row of a query, if any.
     pub fn row(&self, sql: &str, p: impl rusqlite::Params) -> R<Option<Value>> {
         Ok(self.rows(sql, p)?.into_iter().next())
     }
 
+    /// First column of the first row as a number; `NULL` is 0.
     pub fn int(&self, sql: &str, p: impl rusqlite::Params) -> R<i64> {
         self.conn.query_row(sql, p, |r| r.get::<_, Option<i64>>(0)).map(|v| v.unwrap_or(0)).map_err(e)
     }
 
+    /// Whether an operation was voided.
     pub fn is_voided(&self, id: &str) -> bool {
         self.int("SELECT COUNT(*) FROM voided WHERE target=?1", [id]).unwrap_or(0) > 0
     }
 
     // ---------- الأصناف ----------
+    /// One item.
     pub fn item(&self, id: &str) -> R<Option<Value>> {
         self.row(&format!("SELECT {ITEM_COLS} FROM items WHERE id=?1"), [id])
     }
 
+    /// Searches items by every word of the text, whatever the letter forms, or by exact barcode.
+    ///
     /// بحث بكل كلمات النص (بلا فرق بين أشكال الحروف)، أو بالباركود كاملاً
     pub fn items(&self, q: &str, include_archived: bool) -> R<Vec<Value>> {
         let (cond, words) = search(q);
@@ -458,15 +507,19 @@ impl Store {
         Ok(list)
     }
 
+    /// Warehouses, the main one included.
     pub fn warehouses(&self) -> R<Vec<Value>> {
         self.rows("SELECT id,name,branch FROM warehouses ORDER BY id<>'main', name", [])
     }
 
     // ---------- الأطراف (زبائن وموردون) ----------
+    /// Whether a customer or vendor with this id exists.
     pub fn customer_exists(&self, id: &str) -> bool {
         self.int("SELECT COUNT(*) FROM customers WHERE id=?1", [id]).unwrap_or(0) > 0
     }
 
+    /// What the party owes as a customer, and what the shop owes it as a vendor.
+    ///
     /// (ما على الطرف زبوناً، ما له مورداً)
     pub fn party_balances(&self, party: &str) -> R<(Sums, Sums)> {
         let r = self
@@ -479,12 +532,16 @@ impl Store {
         Ok((Sums::of(&r["total"]), Sums::of(&r["pay"])))
     }
 
+    /// The same balances as JSON: `{total, pay}`.
+    ///
     /// رصيد الطرف كما تعرضه الواجهة
     pub fn party_balance(&self, party: &str) -> R<Value> {
         let (total, pay) = self.party_balances(party)?;
         Ok(json!({"total": total, "pay": pay}))
     }
 
+    /// Parties with their balances. `kind`: empty for all, `customer` or `vendor`.
+    ///
     /// kind: "" = الكل، "customer" = الزبائن، "vendor" = الموردون
     pub fn customers(&self, q: &str, kind: &str) -> R<Vec<Value>> {
         let (cond, words) = search(q);
@@ -506,6 +563,8 @@ impl Store {
         )
     }
 
+    /// Total receivables and payables of the shop.
+    ///
     /// (ذمم الزبائن، ذمم الموردين)
     pub fn totals_ar_ap(&self) -> R<(Sums, Sums)> {
         let r = self
@@ -518,6 +577,8 @@ impl Store {
         Ok((Sums::of(&r["total"]), Sums::of(&r["pay"])))
     }
 
+    /// Statement of a party: opening balance, movements in the period, and the balance now.
+    ///
     /// كشف الطرف: حركات الذمم (المدينة والدائنة) في فترة، مع رصيد أول المدة والرصيد الحالي
     pub fn customer(&self, id: &str, from: i64, to: i64) -> R<Option<Value>> {
         let Some(mut c) = self.row("SELECT id,name,phone,kind,archived,address,grp,lim,lim_cur,tier,rep,acc_cur,note FROM customers WHERE id=?1", [id])? else {
@@ -546,6 +607,8 @@ impl Store {
         Ok(Some(c))
     }
 
+    /// Latest sales; `who` limits them to one user.
+    ///
     /// `who`: مبيعات مستخدم واحد
     pub fn sales(&self, limit: i64, who: Option<&str>) -> R<Vec<Value>> {
         self.rows(
@@ -557,6 +620,7 @@ impl Store {
         .map(|v| v.into_iter().map(bools(&["debt", "voided"])).collect())
     }
 
+    /// One sale.
     pub fn sale(&self, id: &str) -> R<Option<Value>> {
         Ok(self
             .row(
@@ -568,6 +632,7 @@ impl Store {
             .map(bools(&["debt", "voided"])))
     }
 
+    /// Latest purchases.
     pub fn purchases(&self, limit: i64) -> R<Vec<Value>> {
         self.rows(
             "SELECT p.id,p.no,p.at,p.by,p.vendor,c.name AS vendor_name,p.credit,p.total,p.paid,p.voided,p.lines,p.terms,p.cash,p.wh,p.note,
@@ -578,6 +643,7 @@ impl Store {
         .map(|v| v.into_iter().map(bools(&["credit", "voided"])).collect())
     }
 
+    /// One purchase.
     pub fn purchase(&self, id: &str) -> R<Option<Value>> {
         Ok(self
             .row(
@@ -589,6 +655,8 @@ impl Store {
             .map(bools(&["credit", "voided"])))
     }
 
+    /// Number and total of sales since a time; `who` limits them to one user.
+    ///
     /// who: مبيعات موظف واحد
     pub fn sales_total_since(&self, since: i64, who: Option<&str>) -> R<Value> {
         Ok(self
@@ -597,11 +665,14 @@ impl Store {
     }
 
     // ---------- الأجهزة (المدير) ----------
+    /// Paired employee devices, without their keys.
     pub fn devices(&self) -> R<Vec<Value>> {
         self.rows("SELECT id,name,revoked,last_seen,added FROM devices ORDER BY added", [])
             .map(|v| v.into_iter().map(bools(&["revoked"])).collect())
     }
 
+    /// Keys of all paired devices, stopped ones included so that they can be told.
+    ///
     /// مفاتيح كل الأجهزة المربوطة (والموقوفة أيضاً لتصلها رسالة الإيقاف)
     pub fn device_keys(&self) -> R<Vec<String>> {
         let mut st = self.conn.prepare("SELECT key FROM devices").map_err(e)?;
@@ -609,6 +680,7 @@ impl Store {
         keys
     }
 
+    /// Key of one device, and whether it was stopped.
     pub fn device_key(&self, id: &str) -> R<Option<(String, bool)>> {
         self.conn
             .query_row("SELECT key, revoked FROM devices WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)))
@@ -626,6 +698,8 @@ fn search(q: &str) -> (String, Vec<String>) {
     ((0..words.len()).map(|i| format!("norm LIKE ?{}", i + 2)).collect::<Vec<_>>().join(" AND "), words)
 }
 
+/// Turns 0/1 columns into booleans in a row.
+///
 /// يحوّل أعمدة 0/1 إلى true/false في الناتج
 pub fn bools(keys: &'static [&'static str]) -> impl Fn(Value) -> Value {
     move |mut v| {
