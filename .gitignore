@@ -1,0 +1,9 @@
+node_modules
+target
+devdata
+app/gen
+# مفاتيح التوقيع لا تُرفع أبداً (docs/BUILD.md)
+*.p12
+*.pfx
+*.jks
+*.keystore

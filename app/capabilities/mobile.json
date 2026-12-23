@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "أندرويد: مسح رمز QR لربط جهاز الموظف",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["barcode-scanner:default"]
+}

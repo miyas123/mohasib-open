@@ -1,0 +1,27 @@
+[package]
+name = "mohasib-core"
+version.workspace = true
+description = "Offline-first double-entry accounting core: event-sourced SQLite ledger with manager/employee sync"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.41.1", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.3"
+base64 = "0.22"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+tiny_http = "0.12"
+httpdate = "1"
+# HTTP بين الجهازين على الواي فاي، وHTTPS لأسعار العملات: rustls بمحرك ring (يُبنى لأندرويد وويندوز بلا أدوات إضافية) وشهادات جذر مضمّنة
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha2 = "0.11"
+local-ip-address = "0.6"
+
+[[bin]]
+name = "devserver"
+path = "src/bin/devserver.rs"

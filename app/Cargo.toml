@@ -1,0 +1,28 @@
+[package]
+name = "mohasib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "mohasib_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mohasib-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde_json = "1"
+base64 = "0.22"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2"
+
+# الطباعة المباشرة بلا نافذة (إيصال 80 مم)
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"

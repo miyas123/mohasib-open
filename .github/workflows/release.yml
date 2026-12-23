@@ -1,0 +1,264 @@
+name: اختبار وبناء (ويندوز وأندرويد)
+# يختبر محاسب، ويبني مثبّت ويندوز وتطبيق أندرويد، ثم يشغّل المبني نفسه ويعمل عليه (tests/device.mjs).
+#  - دفع إلى main: اختبار وبناء، والملفات في صفحة التشغيل (Artifacts) 30 يوماً.
+#  - وسم v* (مثل v1.0.1): يُنشأ إصدار (Release) بالملفات، ورقم الإصدار من الوسم.
+#  - تشغيل يدوي مع «نشر إصدار»: إصدار برقم app/tauri.conf.json.
+# التوقيع بأسرار مستودعك (Settings ← Secrets ← Actions)، وبدونها يُبنى كل شيء بلا توقيع. الشرح في docs/BUILD.md:
+#  ANDROID_KEYSTORE وANDROID_KEYSTORE_PASSWORD، وWINDOWS_CERT وWINDOWS_CERT_PASSWORD
+on:
+  push:
+    branches: [main, 'claude/**']
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'نشر إصدار (Release) بالملفات'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: الاختبارات
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: اختبارات النواة (بيع، ديون، مخزون، مزامنة بين جهازين، نسخ احتياطي)
+        run: cargo test -p mohasib-core
+      - name: فحص قبول بنود التدقيق
+        run: |
+          cargo build -p mohasib-core --bin devserver
+          node tests/audit.mjs
+      - name: مدير وموظف على جهازين، كل السيناريوهات مرتين
+        run: node tests/two-devices.mjs
+      - name: اختبار الواجهة في متصفح
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          npm run test:ui
+
+  android:
+    name: أندرويد (APK + AAB)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.files.outputs.version }}
+    steps:
+      - name: مفتاح التوقيع
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then echo "::notice::لا مفتاح توقيع: يُبنى التطبيق بلا توقيع"; exit 0; fi
+          echo "$ANDROID_KEYSTORE" | base64 -d -i > "$RUNNER_TEMP/android.p12"
+          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/android.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1 \
+            || { echo "::error title=مفتاح أندرويد غير صالح::محتوى المفتاح أو كلمة مروره غير صحيح."; exit 1; }
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/android.p12" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-linux-android,armv7-linux-androideabi' }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: android }
+
+      - name: لا إصدار بلا مفتاح توقيع (أندرويد لا يثبّت تطبيقاً غير موقّع)
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.release) && env.ANDROID_KEYSTORE_FILE == ''
+        run: |
+          echo "::error::أضف السرّين ANDROID_KEYSTORE وANDROID_KEYSTORE_PASSWORD أولاً (docs/BUILD.md)"; exit 1
+      - name: رقم الإصدار من الوسم
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/set-version.mjs "${GITHUB_REF_NAME#v}"
+
+      - run: npm ci
+      - name: مشروع أندرويد
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
+          npx tauri android init --ci
+          npx tauri icon app/icons/icon.json -o "$RUNNER_TEMP/icons"
+          cp -r "$RUNNER_TEMP/icons/android/." app/gen/android/app/src/main/res/
+          node scripts/android-patch.mjs
+
+      - name: البناء
+        run: npx tauri android build --apk --aab --target aarch64 armv7
+
+      - name: التحقق من التوقيع وتسمية الملفات
+        id: files
+        run: |
+          V=$(node -p "require('./app/tauri.conf.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          OUT=app/gen/android/app/build/outputs
+          APK=$(ls $OUT/apk/universal/release/*.apk | head -1)
+          AAB=$(ls $OUT/bundle/universalRelease/*.aab | head -1)
+          cp "$APK" "out/Mohasib-$V.apk"
+          cp "$AAB" "out/Mohasib-$V.aab"
+          ls -la out
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            "$BT/apksigner" verify --print-certs "out/Mohasib-$V.apk"
+            rm -f "$ANDROID_KEYSTORE_FILE"
+          fi
+          {
+            echo "### أندرويد $V"
+            echo "| الملف | الحجم |"; echo "|---|---|"
+            for f in out/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mohasib-android
+          path: out/*
+          retention-days: 30
+
+  android-run:
+    name: تشغيل التطبيق على أندرويد ${{ matrix.api }} (${{ matrix.abi }})
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # أندرويد 11 بمتصفح نظام من 2020، بمكتبات 32: مترجم المحاكي لمكتبات 64 لا يعرف تعليمة في قارئ الباركود (FPCR.FZ16)
+          - { api: '30', abi: armeabi-v7a }
+          - { api: '37.0', abi: arm64-v8a } # أحدث أندرويد
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: devserver }
+      - name: جهاز المدير الذي يُربط به الهاتف
+        run: cargo build -p mohasib-core --bin devserver
+      - uses: actions/download-artifact@v5
+        with: { name: mohasib-android, path: out }
+      - name: المحاكي
+        run: scripts/emulator.sh ${{ matrix.api }}
+      - name: تشغيل التطبيق
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          cp out/*.apk app.apk
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" verify app.apk 2>/dev/null || { # نسخ الفروع بلا توقيع
+            keytool -genkeypair -keystore test.p12 -storetype PKCS12 -storepass android -alias t -keyalg RSA -dname CN=t -validity 2
+            "$signer" sign --ks test.p12 --ks-pass pass:android app.apk
+          }
+          node tests/device.mjs android app.apk ${{ matrix.abi }} || { adb logcat -d >shots/logcat.txt; cp emulator.log shots; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with: { name: 'shots-android-${{ matrix.api }}', path: shots, retention-days: 7 }
+
+  windows:
+    name: ويندوز (مثبّت)
+    runs-on: windows-latest
+    defaults:
+      run: { shell: bash }
+    steps:
+      - name: شهادة التوقيع
+        env:
+          WINDOWS_CERT: ${{ secrets.WINDOWS_CERT }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$WINDOWS_CERT" ] || [ -z "$WINDOWS_CERT_PASSWORD" ]; then echo "::notice::لا شهادة توقيع: يُبنى المثبّت بلا توقيع"; exit 0; fi
+          echo "$WINDOWS_CERT" | base64 -d -i > "$RUNNER_TEMP/cert.pfx"
+          thumb=$(powershell -NoProfile -Command '
+            $pw = ConvertTo-SecureString $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
+            (Import-PfxCertificate -FilePath "$env:RUNNER_TEMP\cert.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password $pw).Thumbprint' | tr -d '\r\n')
+          rm -f "$RUNNER_TEMP/cert.pfx"
+          echo "TAURI_SIGN_CONFIG={\"bundle\":{\"windows\":{\"certificateThumbprint\":\"$thumb\",\"digestAlgorithm\":\"sha256\",\"timestampUrl\":\"http://timestamp.digicert.com\"}}}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: windows }
+
+      - name: رقم الإصدار من الوسم
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/set-version.mjs "${GITHUB_REF_NAME#v}"
+
+      - run: npm ci
+      - name: البناء والتوقيع
+        run: |
+          if [ -n "$TAURI_SIGN_CONFIG" ]; then npx tauri build --bundles nsis --config "$TAURI_SIGN_CONFIG"; else npx tauri build --bundles nsis; fi
+          V=$(node -p "require('./app/tauri.conf.json').version")
+          mkdir -p out
+          cp target/release/bundle/nsis/*-setup.exe "out/Mohasib-Setup-$V.exe"
+          ls -la out
+
+      - name: التحقق من التوقيع
+        if: env.TAURI_SIGN_CONFIG != ''
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem out -Filter 'Mohasib-Setup-*.exe' | Select-Object -First 1
+          $s = Get-AuthenticodeSignature $f.FullName
+          if (-not $s.SignerCertificate) { Write-Error "المثبّت غير موقّع"; exit 1 }
+          "الموقّع: $($s.SignerCertificate.Subject)، البصمة: $($s.SignerCertificate.Thumbprint)" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mohasib-windows
+          path: out/*.exe
+          retention-days: 30
+
+      - name: تثبيت البرنامج وتشغيله
+        run: |
+          # منفذ الفحص في سجل هذا الجهاز المؤقت: متغير البيئة يُهمل لأن البرنامج يعمل هنا بصلاحية المدير
+          export MSYS_NO_PATHCONV=1
+          reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' /v MohasibOpen.exe /d --remote-debugging-port=9222 /f
+          ./out/Mohasib-Setup-*.exe /S
+          node tests/device.mjs windows "$LOCALAPPDATA/Mohasib Open/MohasibOpen.exe"
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with: { name: shots-windows, path: shots, retention-days: 7 }
+
+  release:
+    name: نشر الإصدار
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+    needs: [test, android, android-run, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { path: dist, merge-multiple: true }
+      - name: إنشاء الإصدار
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          ## التنزيل
+          - **ويندوز:** `Mohasib-Setup-*.exe` — شغّله واتبع خطوات التثبيت.
+          - **أندرويد:** `Mohasib-*.apk` — افتحه على الهاتف واسمح بالتثبيت من هذا المصدر عند السؤال.
+          - **Google Play:** `Mohasib-*.aab` — يُرفع من Play Console.
+
+          للتحقق من سلامة الملفات: `SHA256SUMS.txt`.
+          EOF
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="v${{ needs.android.outputs.version }}"; fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber Mohasib-* SHA256SUMS.txt
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "محاسب $TAG" --notes-file notes.md \
+              Mohasib-* SHA256SUMS.txt
+          fi
