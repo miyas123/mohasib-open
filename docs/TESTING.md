@@ -8,7 +8,7 @@ Version 1.0.0, run on Linux on 23 December 2026 against the code in this reposit
 
 | Test | Command | Result |
 |---|---|---|
-| Core: postings, reports, sales, purchases, returns, payroll, assets, installments, cheques, shifts, production, permissions, Wi‑Fi sync, backup | `npm test` | 57 of 57 passed |
+| Core: postings, reports, sales, purchases, returns, payroll, assets, installments, cheques, shifts, production, permissions, Wi‑Fi sync, backup, and every command documented in [API.md](API.md) | `npm test` | 60 of 60 passed |
 | Manager and employee devices, 33 checks, run twice from scratch | `npm run test:devices` | 66 of 66 passed |
 | Edge cases: voiding an old sale, negative stock, tampered employee price | `npm run test:audit` | 9 of 9 passed |
 | The interface in Chromium: manager, employee, and restore on a third device | `npm run test:ui` | Passed |
@@ -48,7 +48,7 @@ What the two-device test covers, each device being a separate process with its o
 
 | الاختبار | الأمر | النتيجة |
 |---|---|---|
-| النواة: القيود والتقارير والبيع والشراء والمرتجعات والرواتب والأصول والأقساط والشيكات والورديات والتصنيع والصلاحيات ومزامنة الواي فاي والنسخ | `npm test` | نجح 57 من 57 |
+| النواة: القيود والتقارير والبيع والشراء والمرتجعات والرواتب والأصول والأقساط والشيكات والورديات والتصنيع والصلاحيات ومزامنة الواي فاي والنسخ، وأن كل أمر موثّق في [API.md](API.md) | `npm test` | نجح 60 من 60 |
 | جهاز مدير وجهاز موظف، 33 فحصاً أُعيدت مرتين من الصفر | `npm run test:devices` | نجح 66 من 66 |
 | حالات دقيقة: إلغاء بيع قديم، مخزون سالب، سعر تلاعب به موظف | `npm run test:audit` | نجح 9 من 9 |
 | الواجهة في متصفح Chromium: مدير وموظف واستعادة على جهاز ثالث | `npm run test:ui` | نجح |
